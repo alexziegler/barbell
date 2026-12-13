@@ -151,7 +151,7 @@ function calculateTrendLine(data: Point[]): Point[] {
 export default function Charts() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [exerciseId, setExerciseId] = useState<string>('');
-  const [timeframe, setTimeframe] = useState<Timeframe>('6m');
+  const [timeframe, setTimeframe] = useState<Timeframe>('3m');
 
   const [data, setData] = useState<Point[]>([]);
   const [chartError, setChartError] = useState(false);
@@ -291,7 +291,8 @@ export default function Charts() {
   }, [rpeData, compact]);
 
   return (
-    <div className="page-container">
+    <div className="page-container charts-page">
+      <h1>Charts</h1>
       {/* Controls */}
       <div className="card controls">
         <div className="controls__row">
@@ -305,39 +306,37 @@ export default function Charts() {
           </div>
 
           <div className="controls__field">
-            <label htmlFor="chart-time">Timeframe</label>
-            <select id="chart-time" value={timeframe} onChange={(e) => setTimeframe(e.target.value as any)}>
-              <option value="all">All time</option>
-              <option value="1y">Last year</option>
-              <option value="6m">Last 6 months</option>
-              <option value="3m">Last 3 months</option>
-              <option value="1m">Last month</option>
-            </select>
+            <div className="segments" role="group" aria-label="Time range">
+              {(['1m', '3m', '6m', '1y', 'all'] as const).map(range =>
+                <button key={range} aria-pressed={range === timeframe} onClick={() => setTimeframe(range)}>
+                  {range === 'all' ? 'All' : range.toUpperCase()}
+                </button>)}
+            </div>
           </div>
 
           <div className="controls__field">
-            <label>Series</label>
-            <div className="controls__series">
+
+            <div className="controls__series" role="group" aria-label="Chart series">
               <button
                 className={`btn-toggle ${showHeaviest ? 'is-active' : ''}`}
-                onClick={() => setShowHeaviest(v => !v)}
+                aria-pressed={showHeaviest} onClick={() => setShowHeaviest(v => !v)}
                 type="button"
               >Heaviest</button>
               <button
                 className={`btn-toggle ${showOneRM ? 'is-active' : ''}`}
-                onClick={() => setShowOneRM(v => !v)}
+                aria-pressed={showOneRM} onClick={() => setShowOneRM(v => !v)}
                 type="button"
               >1RM</button>
               <button
                 className={`btn-toggle ${showVolume ? 'is-active' : ''}`}
-                onClick={() => setShowVolume(v => !v)}
+                aria-pressed={showVolume} onClick={() => setShowVolume(v => !v)}
                 type="button"
               >Volume</button>
               <button type="button" className={`btn-toggle ${showReps ? 'is-active' : ''}`}
-                onClick={() => setShowReps(v => !v)}>Most reps</button>
+                aria-pressed={showReps} onClick={() => setShowReps(v => !v)}>Most reps</button>
               <button
                 className={`btn-toggle ${showTrend ? 'is-active' : ''}`}
-                onClick={() => setShowTrend(v => !v)}
+                aria-pressed={showTrend} onClick={() => setShowTrend(v => !v)}
                 type="button"
               >Trend</button>
             </div>
@@ -357,60 +356,55 @@ export default function Charts() {
         ) : (
           <ResponsiveContainer>
             <LineChart data={data} margin={{ top: 8, right: 0, left: 4, bottom: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" />
+              <CartesianGrid vertical={false} strokeDasharray="3 3" />
               <XAxis
                 dataKey="dateLabel"
                 ticks={xTicks}
                 tick={{ fontSize: compact ? 11 : 12 }}
               />
-              <YAxis
-                yAxisId="left"
-                label={{ value: 'Weight / 1RM (kg)', angle: -90, position: 'outsideLeft' }}
-                allowDecimals={false}
-                hide={true}
-              />
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                label={{ value: 'Volume (kg·reps)', angle: 90, position: 'outsideRight' }}
-                allowDecimals={false}
-                hide={true}
-              />
-              <YAxis yAxisId="reps" hide allowDecimals={false} />
-              <Line dataKey="mostReps" name="Most reps" yAxisId="reps" stroke="#d97706"
+              <YAxis yAxisId="left" width={38} tick={{ fontSize: 11 }} axisLine={false} tickLine={false}
+                allowDecimals={false} hide={!showHeaviest && !showOneRM && !showTrend} />
+              <YAxis yAxisId="right" orientation="right" width={46} tick={{ fontSize: 11 }}
+                axisLine={false} tickLine={false} allowDecimals={false} hide={!showVolume} />
+              <YAxis yAxisId="reps" width={30} tick={{ fontSize: 11 }} axisLine={false} tickLine={false}
+                hide={!showReps} allowDecimals={false} />
+              <Line dataKey="mostReps" name="Most reps" yAxisId="reps" stroke="#64d2ff"
                 strokeWidth={2} hide={!showReps} isAnimationActive={false} />
               <Tooltip formatter={(v:any, name) => [formatNumber(Number(v)), name]} />
-              <Legend />
+              <Legend content={({ payload }) => <div className="chart-key">
+                {payload?.filter(item => !item.inactive).map(item =>
+                  <span key={String(item.dataKey)} style={{ color: item.color }}>{item.value}</span>)}
+              </div>} />
               <Line 
                 type="monotone" 
                 dataKey="heaviest" 
-                name="Heaviest" 
+                name="Heaviest (kg)"
                 yAxisId="left" 
-                stroke="#3b82f6" 
+                stroke="#ff4664"
                 strokeWidth={2} 
-                dot={false} 
+                dot={{ r: 2 }} connectNulls
                 hide={!showHeaviest}
                 isAnimationActive={false}
               />
               <Line 
                 type="monotone" 
                 dataKey="oneRM"   
-                name="Estimated 1RM" 
+                name="Estimated 1RM (kg)"
                 yAxisId="left" 
-                stroke="#ef4444" 
+                stroke="#ffae48"
                 strokeWidth={2} 
-                dot={false} 
+                dot={{ r: 2 }} connectNulls
                 hide={!showOneRM}
                 isAnimationActive={false}
               />
               <Line 
                 type="monotone" 
                 dataKey="volume"  
-                name="Volume" 
+                name="Volume (kg)"
                 yAxisId="right" 
                 stroke="#10b981" 
                 strokeWidth={2} 
-                dot={false} 
+                dot={{ r: 2 }} connectNulls
                 hide={!showVolume}
                 isAnimationActive={false}
               />
@@ -421,7 +415,7 @@ export default function Charts() {
                 yAxisId="left" 
                 stroke="#8b5cf6" 
                 strokeWidth={2} 
-                dot={false} 
+                dot={{ r: 2 }} connectNulls
                 hide={!showTrend}
                 isAnimationActive={false}
                 strokeDasharray="5 5"
@@ -443,13 +437,13 @@ export default function Charts() {
         ) : (
           <ResponsiveContainer>
             <LineChart data={rpeData} margin={{ top: 8, right: 0, left: 4, bottom: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" />
+              <CartesianGrid vertical={false} strokeDasharray="3 3" />
               <XAxis
                 dataKey="dateLabel"
                 ticks={rpeXTicks}
                 tick={{ fontSize: compact ? 11 : 12 }}
               />
-              <YAxis allowDecimals={false} hide={true} />
+              <YAxis width={36} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
               <Tooltip 
                 formatter={(v:any) => [formatNumber(Number(v)), 'RPE score']}
                 labelFormatter={(label: any, payload: any[]) => {
@@ -462,9 +456,9 @@ export default function Charts() {
                 type="monotone"
                 dataKey="score"
                 name="RPE score"
-                stroke="#6366f1"
+                stroke="#ff4664"
                 strokeWidth={2}
-                dot={false}
+                dot={{ r: 2 }}
                 isAnimationActive={false}
               />
             </LineChart>

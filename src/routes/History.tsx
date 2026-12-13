@@ -1,8 +1,10 @@
+import { localDay } from '../utils/workout';
+import SetGroups, { AverageRating } from '../components/SetGroups';
 import { Rest } from '../components/RestTimer';
 import UndoNotice from '../components/UndoNotice';
 import { useSetMutation } from '../hooks/useSetMutation';
 import { useContext, useRef, useEffect, useMemo, useState } from "react";
-import { Trophy, Medal, Dumbbell, Search, ChevronDown, ChevronUp, Edit3, XOctagon } from "lucide-react";
+import { Trophy, Medal, Dumbbell, Search, ChevronDown, ChevronUp, Clock, Weight } from "lucide-react";
 import { getExercises, listWorkouts, updateSet, getPRs, type WorkoutDay, type WorkoutSet } from "../lib/api";
 import { formatNumber } from "../utils/format";
 import EditSetModal from "../components/EditSetModal";
@@ -22,7 +24,7 @@ function formatMonthYear(isoLike: string | Date) {
   });
 }
 
-type DayKey = string; // "YYYY-MM-DD"
+
 export default function History() {
   const rest = useContext(Rest)!;
   const [days, setDays] = useState<WorkoutDay[]>([]);
@@ -86,7 +88,8 @@ export default function History() {
   const thousandLbSurplusKg = Math.max(0, (thousandLb.totalKg ?? 0) - THOUSAND_LB_TARGET_KG);
 
   return (
-    <div className="page-container">
+    <div className="page-container history-page">
+      <h1>History</h1>
       {message && <p role="alert">{message}</p>}
       {/* Filter bar */}
       <div className="card">
@@ -118,7 +121,7 @@ export default function History() {
         <div className="row justify-between items-center">
           <h3 className="page-title mb-0">
             <Trophy size={18} className="text-primary" style={{ marginRight: 8 }} />
-            PRs
+            Personal Records
             {prs.length > 0 && prsExpanded && (
               <span className="page-subtitle">
                 ({prs.filter(pr => (
@@ -210,7 +213,7 @@ export default function History() {
         <div className="row justify-between items-center">
           <h3 className="page-title mb-0">
             <Medal size={18} className="text-primary" style={{ marginRight: 8 }} />
-            1000 lb Club
+            1,000 lb Club
           </h3>
           <button
             className="ghost btn-icon"
@@ -241,8 +244,8 @@ export default function History() {
                         )}
                       </div>
                     </div>
-                    <div style={{ background: 'var(--border-color, #e5e7eb)', height: 10, borderRadius: 6, overflow: 'hidden' }}>
-                      <div style={{ width: `${pct}%`, height: '100%', background: 'var(--accent, #3b82f6)' }} />
+                    <div style={{ background: 'var(--color-border)', height: 10, borderRadius: 6, overflow: 'hidden' }}>
+                      <div style={{ width: `${pct}%`, height: '100%', background: 'var(--color-primary)' }} />
                     </div>
                   </div>
                 );
@@ -287,7 +290,6 @@ export default function History() {
       ) : (
         days.map(({ day, sets }, index) => {
           const daySets = expanded[day] ? sets : null;
-          const badges = [...new Set(sets.map(s => s.exercise.short_name ?? s.exercise.name))].sort();
           const prevDay = days[index - 1]?.day;
           const showMonthHeader = index === 0 ||
             !prevDay ||
@@ -305,31 +307,12 @@ export default function History() {
               )}
               
               {/* Day card */}
-              <div className="card">
-                <div className="row justify-between items-center">
-                  <div className="day-header">
-                    <strong>{formatDate(day + "T00:00:00")}</strong>
-                    {badges.length > 0 && (
-                      <>
-                        {" • "}
-                        {badges.map((b) => (
-                          <span key={b} className="tag">{b}</span>
-                        ))}
-                      </>
-                    )}
-                  </div>
-                  <button className="ghost btn-icon" onClick={() => setExpanded(prev => ({ ...prev, [day]: !prev[day] }))} aria-label={daySets ? 'Collapse day' : 'Expand day'}>
-                    {daySets ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                  </button>
-                </div>
+              <div className="card history-day">
+                <WorkoutSummary day={day} sets={sets} open={!!daySets}
+                  toggle={() => setExpanded(prev => ({ ...prev, [day]: !prev[day] }))} />
                 {daySets && daySets.length > 0 && (
                   <div className="mt-lg">
-                    <GroupedSets
-                      day={day}
-                      sets={daySets}
-                      exercises={exercises}
-                      onEdit={(s) => !busy && !loading && setEditingSet(s)}
-                    />
+                    <SetGroups sets={daySets} busy={busy || loading} onEdit={setEditingSet} />
                   </div>
                 )}
               </div>
@@ -363,76 +346,29 @@ export default function History() {
   );
 }
 
-/** Groups a day's sets by exercise name and renders aligned tables. */
-function GroupedSets({
-  day,
-  sets,
-  exercises,
-  onEdit,
-}: {
-  day: DayKey;
-  sets: any[];
-  exercises: Exercise[];
-  onEdit: (s: any) => void;
-}) {
-  // group by exercise display name
-  const groups: Record<string, any[]> = {};
-  for (const s of sets) {
-    const name = s.exercise?.name ?? "—";
-    if (!groups[name]) groups[name] = [];
-    groups[name].push(s);
-  }
-  const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
-
-  return (
-    <div className="grouped-sets">
-      {names.map((name) => {
-        const group = groups[name];
-        const first = group[0];
-        const badge = first?.exercise?.short_name ?? first?.exercise?.name ?? name;
-        return (
-          <div key={name} className="exercise-group">
-            <div className="exercise-header">
-              <div className="exercise-badge">{badge}</div>
-              <div className="exercise-count">{group.length} set{group.length > 1 ? 's' : ''}</div>
-            </div>
-
-            <div className="exercise-sets">
-              {group.map((s) => (
-                <div key={s.id} className="set-row">
-                  <div className="set-info">
-                    <span className="set-weight">{Number(s.weight) === 0 ? "Bodyweight" : formatNumber(Number(s.weight))}</span>
-                    <span className="set-separator">×</span>
-                    <span className="set-reps">{s.reps}</span>
-                    {s.rpe && (
-                      <>
-                        <span className="set-separator">(</span>
-                        <span className="set-rpe">{s.rpe}</span>
-                        <span className="set-separator">)</span>
-                      </>
-                    )}
-                    {s.notes === 'Warm-up' && <span>Warm-up</span>}
-                    {s.failed && (
-                      <span className="set-failed text-danger">
-                        <XOctagon size={14} />
-                      </span>
-                    )}
-                  </div>
-                  <div className="set-actions">
-                    <button
-                      className="ghost btn-icon"
-                      onClick={() => onEdit(s)}
-                      aria-label={`Edit set: ${formatNumber(Number(s.weight))} kg × ${s.reps} reps`}
-                    >
-                      <Edit3 size={16} className="text-primary" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+function WorkoutSummary({ day, sets, open, toggle }: WorkoutDay & { open: boolean; toggle: () => void }) {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const title = day === localDay() ? 'Today' : day === localDay(yesterday) ? 'Yesterday'
+    : new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const volume = sets.reduce((sum, s) => sum + (s.failed ? 0 : s.weight * s.reps), 0);
+  const times = sets.map(s => Date.parse(s.performed_at));
+  const span = Math.max(...times) - Math.min(...times);
+  const minutes = Math.floor(span / 60000);
+  const duration = minutes >= 60 ? Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min'
+    : minutes ? minutes + ' min' : '<1 min';
+  const badges = [...new Set(sets.map(s => s.exercise.short_name ?? s.exercise.name))].sort();
+  return <button className="day-summary" onClick={toggle} aria-expanded={open}>
+    <span className="day-line">
+      <strong>{title}</strong>
+      <AverageRating sets={sets} />
+      {sets.length} {sets.length === 1 ? 'set' : 'sets'}
+      {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+    </span>
+    {(span > 0 || volume > 0) && <span className="day-line">
+      {span > 0 && <span><Clock size={14} />{duration}</span>}
+      {volume > 0 && <span><Weight size={14} />{formatNumber(volume)} kg</span>}
+    </span>}
+    <span className="day-header">{badges.map(b => <span key={b} className="tag">{b}</span>)}</span>
+  </button>;
 }

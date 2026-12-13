@@ -1,3 +1,4 @@
+import { Dumbbell } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
@@ -59,11 +60,12 @@ export default function Login() {
   };
 
   return (
-    <div className="container" style={{ maxWidth: 480 }}>
+    <div className="container login-page">
+      <h1 className="brand"><Dumbbell size={30}/>Barbell</h1>
       <div className="card">
         <div className="row justify-between items-center">
           <h2 className="mt-0">Sign in</h2>
-          <div className="row gap-md">
+          <div className="segments">
             <button className={mode === 'password' ? 'primary' : 'ghost'} onClick={() => setMode('password')}>Password</button>
             <button className={mode === 'magic' ? 'primary' : 'ghost'} onClick={() => setMode('magic')}>Magic link</button>
           </div>

@@ -1,17 +1,19 @@
 :root {
+  color-scheme: dark;
+  --accent-fill: #dc2443;
   /* Colors */
-  --color-background: #0b0c0f;
-  --color-surface: #14161b;
-  --color-surface-secondary: #0f1116;
-  --color-surface-tertiary: #1a1d23;
-  --color-border: #232733;
-  --color-border-secondary: #2a2f3b;
-  --color-border-tertiary: #2a2d33;
-  --color-text: #e6e7eb;
-  --color-text-muted: #9ca3af;
+  --color-background: #000000;
+  --color-surface: #1c1c1e;
+  --color-surface-secondary: #2c2c2e;
+  --color-surface-tertiary: #363639;
+  --color-border: #373739;
+  --color-border-secondary: #414145;
+  --color-border-tertiary: #363639;
+  --color-text: #f5f5f7;
+  --color-text-muted: #a1a1a8;
   --color-text-secondary: #e0e0e0;
-  --color-primary: #5b7cfa;
-  --color-primary-hover: #4f6ef7;
+  --color-primary: #ff536c;
+  --color-primary-hover: #ed3150;
   --color-success: #10b981;
   --color-warning: #fbbf24;
   --color-danger: #ef4444;
@@ -70,7 +72,7 @@
   --z-modal: 1000;
   
   /* Layout */
-  --container-max-width: 920px;
+  --container-max-width: 1060px;
   --modal-max-width: 480px;
   --chart-height-mobile: 420px;
   --chart-height-tablet: 440px;

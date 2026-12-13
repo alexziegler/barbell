@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabaseClient';
 import { recomputePRs } from '../lib/api';
 
 export default function Settings() {
-  const { count, online } = useLog();
+  const { count, online, refresh, syncing } = useLog();
   const [logoutError, setLogoutError] = useState(false);
 
   async function logout() {
@@ -38,7 +38,7 @@ export default function Settings() {
     return (
       <div className="form-grid">
         <p className="text-muted">
-          One-time backfill: scan all your sets and store the best per exercise.
+          Recalculate personal records from your saved sets.
         </p>
         {msg && <div className="text-success">{msg}</div>}
         {err && <div className="text-danger">{err}</div>}
@@ -52,19 +52,27 @@ export default function Settings() {
   }
 
   return (
-    <div className="page-container">
-      <Install />
+    <div className="page-container settings-page">
+      <h1>Settings</h1>
+      <section>
+        <h2 className="section-label">Workout Sync</h2>
+        <div className="input-group">
+          <div className="input-row"><span>Pending changes</span><span className="unit">{count}</span></div>
+          <button className="sync-button" onClick={refresh} disabled={!online || syncing}>{syncing ? 'Syncing…' : 'Sync Now'}</button>
+        </div>
+      </section>
       {!online && <p>Reconnect to change your password or rebuild records.</p>}
       {online && <>
-        <div className="card form-grid" style={{ maxWidth: 520 }}>
+        <div className="card form-grid">
           <h3 className="mt-0">Password</h3>
           <PasswordChanger />
         </div>
-        <div className="card form-grid" style={{ maxWidth: 520 }}>
+        <div className="card form-grid">
           <h3 className="mt-0">Personal Records</h3>
           <RebuildPRs />
         </div>
       </>}
+      <Install />
       <div className="card">
         {logoutError && <p role="alert">Could not sign out. Reconnect and try again.</p>}
         <button className="ghost" onClick={logout}>Sign out</button>

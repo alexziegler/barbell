@@ -2,13 +2,13 @@
 .controls {
   display: grid;
   gap: var(--spacing-lg);
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .controls__row {
   display: grid;
   gap: var(--spacing-base);
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .controls__field {
@@ -18,7 +18,7 @@
 
 .controls__series {
   display: flex;
-  gap: var(--spacing-md);
+  gap: 7px;
   flex-wrap: wrap;
 }
 
@@ -29,12 +29,6 @@
   padding: var(--spacing-md) var(--spacing-base);
   border-radius: var(--radius-lg);
   transition: all var(--transition-base);
-}
-
-.btn-toggle.is-active {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-black);
 }
 
 .btn-toggle:hover:not(.is-active) {
@@ -61,39 +55,24 @@
   font-size: var(--font-size-sm);
 }
 
-/* Responsive Breakpoints */
-@media (min-width: 600px) {
-  .controls {
-    gap: var(--spacing-lg);
-  }
-  
-  .controls__row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-items: end;
-  }
-}
-
-@media (min-width: 900px) {
-  .controls__row {
-    grid-template-columns: 1.2fr 1fr 1fr;
-  }
-  
-  .chart-card {
-    height: var(--chart-height-tablet);
-  }
-}
-
+.segments { display: flex; background: var(--color-surface-tertiary); padding: 3px; border-radius: 22px; }
+.segments button { flex: 1; font-size: 14px; font-weight: 600; padding: 8px 10px; color: inherit; border: none; border-radius: 20px; background: transparent; }
+.segments [aria-pressed=true], .segments button.primary { background: #5a5a60; }
+.btn-toggle.is-active { color: white; background: var(--accent-fill); border-color: transparent; }
+.btn-toggle { font-size: 14px; border-radius: 24px; padding: 8px 14px; }
+.controls__row { grid-template-columns: 1fr 1fr; align-items: end; }
+.controls__field { min-width: 0; }
+.controls__field select { width: 100%; }
+.controls__field:last-child { grid-column: 1 / -1; }
+.chart-card { display: flex; flex-direction: column; min-width: 0; border: none; }
+.chart-card .recharts-responsive-container { flex: 1; }
+.recharts-cartesian-grid line { stroke: #ffffff12; }
+.recharts-cartesian-axis-tick text { fill: var(--color-text-muted); }
+.recharts-default-tooltip { background: #29292d !important; border: 0 !important; border-radius: 12px; }
 @media (max-width: 600px) {
-  .chart-card { 
-    height: var(--chart-height-mobile); 
-  }
-  
-  .controls__series {
-    gap: var(--spacing-sm);
-  }
-  
-  .btn-toggle {
-    padding: var(--spacing-sm) var(--spacing-base);
-    font-size: var(--font-size-sm);
-  }
+  .controls__row { grid-template-columns: minmax(0,1fr); }
+  .chart-card { padding: 16px; height: 330px; }
+  .segments button { min-height: 36px; }
 }
+.chart-key { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; font-size: 13px; }
+.chart-key span::before { content: '●'; margin-right: 5px; }

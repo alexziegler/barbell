@@ -19,92 +19,6 @@
   opacity: 0.8;
 }
 
-/* Exercise Grouping */
-.exercise-group {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.exercise-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--spacing-base) var(--spacing-lg);
-  background: var(--color-surface-secondary);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.exercise-badge {
-  background: var(--color-primary);
-  color: var(--color-black);
-  padding: var(--spacing-xs) var(--spacing-base);
-  border-radius: var(--radius-md);
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--font-size-sm);
-}
-
-.exercise-count {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  font-weight: var(--font-weight-medium);
-}
-
-/* Exercise Sets Display */
-.exercise-sets {
-  padding: var(--spacing-base);
-}
-
-.set-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--spacing-sm) 0;
-  border-bottom: 1px solid var(--color-border-tertiary);
-}
-
-.set-row:last-child {
-  border-bottom: none;
-}
-
-.set-info {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  font-size: var(--font-size-base);
-}
-
-.set-weight {
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text);
-}
-
-.set-separator {
-  color: var(--color-text-secondary);
-  font-weight: var(--font-weight-normal);
-}
-
-.set-reps {
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text);
-}
-
-.set-rpe {
-  color: var(--color-text-secondary);
-  font-weight: var(--font-weight-medium);
-}
-
-.set-failed {
-  color: var(--color-danger);
-  font-weight: var(--font-weight-bold);
-}
-
-.set-actions {
-  display: flex;
-  gap: var(--spacing-xs);
-}
-
-
 /* PR Cards Grid */
 .pr-grid {
   display: grid;
@@ -141,7 +55,7 @@
   opacity: 0.6;
   background: var(--color-surface-secondary);
   border-radius: var(--radius-md);
-  border: 1px dashed var(--color-border-secondary);
+  border: none;
 }
 
 .empty-state__icon {
@@ -178,7 +92,7 @@
 
 /* Month Headers */
 .month-header {
-  margin-top: var(--spacing-2xl);
+  margin-top: var(--spacing-sm);
   margin-bottom: var(--spacing-lg);
   text-align: left;
 }
@@ -283,3 +197,37 @@
 .error-dismiss:hover {
   background: rgba(255, 255, 255, 0.2);
 }
+
+.grouped-sets { display: grid; gap: 22px; }
+.exercise-header, .set-row { display: flex; align-items: center; }
+.exercise-header { justify-content: space-between; font-size: 16px; margin: 0 10px 9px; gap: 8px; overflow-wrap: anywhere; }
+.avg-rating { border-radius: 8px; padding: 4px 7px; font-size: 12px; background: color-mix(in srgb, currentColor 13%, transparent); white-space: nowrap; letter-spacing: 0; }
+.exercise-sets { padding: 0 8px 0 16px; border-radius: 18px; background: var(--color-surface); }
+.set-row { min-height: 54px; font-variant-numeric: tabular-nums; }
+.set-row + .set-row { border-top: 1px solid var(--color-border); }
+.set-info { margin-right: auto; }
+.set-info small { display: block; color: var(--color-text-muted); }
+.set-info .text-danger { color: var(--color-danger-light); }
+.set-rpe { font-size: 14px; font-weight: 650; }
+.set-row time { color: var(--color-text-muted); font-size: 13px; margin: 0 8px 0 18px; }
+button.ghost.btn-icon { border: none; color: var(--color-text-muted); width: 38px; height: 40px; }
+button.ghost.btn-icon:hover { color: var(--color-text); }
+button.ghost.delete:hover { color: var(--color-primary); }
+.history-page .exercise-sets { background: var(--color-surface-secondary); }
+.history-page > .card, .history-day { padding: 12px 18px; }
+.history-page .day-header { flex: 1; gap: 7px; }
+.history-page .day-header strong { margin-right: 6px; }
+.history-page .form-field { flex: 1; }
+.history-page select { width: 100%; }
+@media (max-width: 800px) {
+  .set-row time { margin: 0 2px 0 8px; font-size: 12px; }
+  button.ghost.btn-icon { width: 44px; height: 44px; }
+  .set-info { font-size: 15px; }
+  .exercise-sets { padding-right: 3px; }
+  .history-day { padding: 10px; }
+}
+.day-summary { display: grid; width: 100%; padding: 4px 0; gap: 10px; text-align: left; background: none; border: 0; }
+.day-line, .day-line span { display: flex; align-items: center; gap: 6px; }
+.day-line { color: var(--color-text-muted); gap: 12px; font-size: 14px; flex-wrap: wrap; }
+.day-line strong { margin-right: auto; font-size: 17px; color: var(--color-text); }
+.day-line .avg-rating { font-weight: 600; }

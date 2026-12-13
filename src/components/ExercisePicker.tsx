@@ -1,4 +1,5 @@
 import { useLog } from './WorkoutSync';
+import { Plus, ChevronsUpDown } from 'lucide-react';
 import { useState } from 'react';
 import type { Exercise } from '../types';
 import AddExerciseModal from './AddExerciseModal';
@@ -19,15 +20,18 @@ export default function ExercisePicker({
     <div className="exercise-picker">
       <label htmlFor="exercise">Exercise</label>
         <div className="exercise-picker-row">
+          <div className="value-picker">
           <select id="exercise" disabled={busy} aria-label="Exercise" value={value ?? ''} onChange={e => onChange(e.target.value)}>
-            <option value="" disabled>Select…</option>
+            <option value="" disabled>Select exercise</option>
             {exercises.map(e => (
               <option key={e.id} value={e.id}>
-                {e.short_name ?? e.name}
+                {e.name}
               </option>
             ))}
           </select>
-          <button disabled={busy || !online} aria-label="Add exercise" type="button" className="add-exercise-btn" onClick={() => setOpen(true)}>+</button>
+          <ChevronsUpDown size={16} />
+          </div>
+          <button disabled={busy || !online} aria-label="Add exercise" type="button" className="add-exercise-btn" onClick={() => setOpen(true)}><Plus size={19} /></button>
         </div>
 
       <AddExerciseModal
