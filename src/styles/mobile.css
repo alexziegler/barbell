@@ -1,0 +1,71 @@
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 999;
+  padding: 12px;
+  background: var(--color-surface);
+  transform: translateY(-160%);
+}
+.skip-link:focus { transform: none; }
+:where(a, button, input, select, summary):focus-visible {
+  outline: 3px solid #aebeff;
+  outline-offset: 3px;
+}
+main:focus { outline: none; }
+.tab-link { display: inline-flex; align-items: center; border-radius: 10px; }
+.tab-link.primary { background: #3856c5; }
+.tab-link.ghost { border: 1px solid var(--color-border-secondary); }
+button.primary { background: #3856c5; color: white; }
+button.primary:hover { background: #435ed0; }
+button, summary { cursor: pointer; touch-action: manipulation; }
+.input-error { color: var(--color-danger-light); }
+.sync-status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--color-surface-tertiary);
+  border-radius: 12px;
+  color: #ffda8b;
+}
+.sync-status span { flex: 1; }
+dialog.modal { color: inherit; max-height: 92dvh; }
+dialog::backdrop { background: #000b; }
+body:has(dialog[open]) { overflow: hidden; }
+.modal input, .modal select, .form-field, .card, .page-container { min-width: 0; max-width: 100%; }
+.set-editor input[type=checkbox], .modal input[type=checkbox] {
+  width: 20px; height: 20px; min-height: 20px; vertical-align: middle; accent-color: var(--color-primary);
+}
+@media (max-width: 768px) {
+  .container { padding-top: max(8px, env(safe-area-inset-top)); }
+  .app-main-mobile { margin-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .card { padding: 16px; }
+  .page-container { gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  .bottom-tab-link, .bottom-tab { min-width: 0; }
+  .bottom-tab { width: 100%; max-width: 100px; padding: 8px 0; }
+  .bottom-tab.active { color: #adc0ff; }
+  .btn-icon, button, .weight-steps button, .set-editor label:has(input), .previous-workout summary {
+    min-height: 44px;
+  }
+  .btn-icon { min-width: 44px; }
+  .set-editor label:has(input), .previous-workout summary { line-height: 44px; margin: 0; }
+  .set-editor .form-row { align-items: start; }
+  .exercise-sets { padding: 4px 10px; }
+  .set-info, .form-actions { flex-wrap: wrap; }
+  .exercise-picker select, .modal select, .modal input:not([type=checkbox]) { min-width: 0; max-width: 100%; }
+  .modal button { padding: 10px 14px; }
+  .modal .form-actions { gap: 8px; }
+  dialog.modal { padding: 18px; width: calc(100vw - 24px); }
+  .modal form { gap: 12px; }
+  .modal label { margin: 0; }
+  .modal input { padding: 10px; }
+  .rest-banner { top: max(8px, env(safe-area-inset-top)); }
+  .set-editor .rpe-slider { min-width: 0; min-height: 44px; }
+  html { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

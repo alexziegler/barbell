@@ -92,8 +92,8 @@ export default function History() {
       <div className="card">
         <div className="form-row items-end">
           <div className="form-field">
-            <label>Filter by exercise</label>
-            <select disabled={busy} value={filterExerciseId} onChange={(e) => setFilterExerciseId(e.target.value)}>
+            <label htmlFor="history-exercise">Filter by exercise</label>
+            <select id="history-exercise" disabled={busy} value={filterExerciseId} onChange={(e) => setFilterExerciseId(e.target.value)}>
               <option value="">All exercises</option>
               {exercises.map((e) => (
                 <option key={e.id} value={e.id}>

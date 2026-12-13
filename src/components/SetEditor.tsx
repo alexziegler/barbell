@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { ArrowDownToLine, Repeat2 } from 'lucide-react';
+import { useLog } from './WorkoutSync';
 import { Rest } from './RestTimer';
 import { previousWorkout, type WorkoutDay } from '../lib/api';
 import type { Exercise, SetEntry } from '../types';
@@ -17,6 +18,8 @@ export default function SetEditor({ exercise, today, latest, busy, onAdd }: {
   exercise: Exercise; today: string; latest?: SetEntry; busy: boolean;
   onAdd: (input: Input) => void;
 }) {
+  const { online } = useLog();
+  const [invalid, setInvalid] = useState('');
   const rest = useContext(Rest)!;
   const [previous, setPrevious] = useState<WorkoutDay>();
   const [prior, setPrior] = useState<SetEntry | null>();
@@ -30,6 +33,8 @@ export default function SetEditor({ exercise, today, latest, busy, onAdd }: {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!online) return;
+    setLoadError(false);
     let active = true;
     previousWorkout(exercise.id, today).then(({ previous, last }) => {
       if (!active) return;
@@ -37,16 +42,23 @@ export default function SetEditor({ exercise, today, latest, busy, onAdd }: {
       setPrior(last ?? null);
     }).catch(() => { if (active) setLoadError(true); });
     return () => { active = false; };
-  }, [exercise.id, today]);
+  }, [exercise.id, today, online]);
 
   function submit(inputWeight: string, count: number, effort: number | null, failed: boolean) {
     const result = validateSet(inputWeight, count, effort, exercise.is_bodyweight);
-    if (result.error) return alert(result.error);
+    if (result.error) return setInvalid(result.error);
+    setInvalid('');
     onAdd({ weight: result.weight, reps: count, rpe: effort, failed, performed_at: new Date().toISOString() });
   }
 
-  return <div className="set-editor">
-    {loadError && <span role="alert">Could not load the previous workout.</span>}
+  return <div className="set-editor" onChange={() => setInvalid('')} onKeyDown={event => {
+    if (event.key === 'Enter' && ['load', 'count'].includes((event.target as HTMLElement).id)) {
+      event.preventDefault();
+      if (!event.repeat) event.currentTarget.querySelector<HTMLButtonElement>('.primary')?.click();
+    }
+  }}>
+    {invalid && <span className="input-error" role="alert">{invalid}</span>}
+    {online && loadError && <span role="alert">Could not load the previous workout.</span>}
     {previous && <details className="previous-workout">
       <summary>Previous workout · {new Date(previous.day + 'T00:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' })}</summary>
       {previous.sets.map(item =>
@@ -99,7 +111,7 @@ export default function SetEditor({ exercise, today, latest, busy, onAdd }: {
       </select>
     </div>
     <div className="form-actions">
-      <button className="primary" disabled={busy || (!draft && !last && prior === undefined && !loadError)}
+      <button className="primary" disabled={busy || (online && !draft && !last && prior === undefined && !loadError)}
         onClick={() => submit(weight, Number(reps), includeRpe ? rpe : null, failed)}>
         {busy ? 'Saving…' : 'Add set'}
       </button>

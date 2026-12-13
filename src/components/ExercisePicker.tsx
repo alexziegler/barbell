@@ -1,3 +1,4 @@
+import { useLog } from './WorkoutSync';
 import { useState } from 'react';
 import type { Exercise } from '../types';
 import AddExerciseModal from './AddExerciseModal';
@@ -11,13 +12,14 @@ export default function ExercisePicker({
   exercises: Exercise[];
   busy: boolean;
 }) {
+  const { online } = useLog();
   const [open, setOpen] = useState(false);
 
   return (
     <div className="exercise-picker">
-      <label>Exercise</label>
+      <label htmlFor="exercise">Exercise</label>
         <div className="exercise-picker-row">
-          <select disabled={busy} aria-label="Exercise" value={value ?? ''} onChange={e => onChange(e.target.value)}>
+          <select id="exercise" disabled={busy} aria-label="Exercise" value={value ?? ''} onChange={e => onChange(e.target.value)}>
             <option value="" disabled>Select…</option>
             {exercises.map(e => (
               <option key={e.id} value={e.id}>
@@ -25,14 +27,14 @@ export default function ExercisePicker({
               </option>
             ))}
           </select>
-          <button disabled={busy} aria-label="Add exercise" type="button" className="add-exercise-btn" onClick={() => setOpen(true)}>+</button>
+          <button disabled={busy || !online} aria-label="Add exercise" type="button" className="add-exercise-btn" onClick={() => setOpen(true)}>+</button>
         </div>
 
       <AddExerciseModal
         open={open}
         onClose={() => setOpen(false)}
-        onCreated={(ex) => {
-          onCreated(ex);
+        onCreated={async (ex) => {
+          await onCreated(ex);
           onChange(ex.id);
         }}
       />

@@ -1,3 +1,4 @@
+import Modal from './Modal';
 import type { Exercise } from '../types';
 import { useEffect, useState } from 'react';
 import { createExercise } from '../lib/api';
@@ -26,11 +27,14 @@ export default function AddExerciseModal({
   onClose: () => void;
   onCreated: (ex: Exercise) => void;
 }) {
+  const [busy, setBusy] = useState(false);
   const [bodyweight, setBodyweight] = useState(false);
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
 
+  const [error, setError] = useState('');
   useEffect(() => {
+    setError('');
     if (open) { setBodyweight(false); setName(''); setShortName(''); }
   }, [open]);
 
@@ -39,20 +43,23 @@ export default function AddExerciseModal({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const s = shortName.trim() || suggestShort(name);
-    const ex = await createExercise({ name, is_bodyweight: bodyweight, short_name: s || null });
-    onCreated(ex);
-    onClose();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const ex = await createExercise({ name, is_bodyweight: bodyweight, short_name: s || null });
+      await onCreated(ex);
+      onClose();
+    } catch {
+      setError('Could not confirm the exercise. Check your connection and exercise list.');
+    } finally { setBusy(false); }
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>🏋️ Add Exercise</h3>
+    <Modal title="Add exercise" busy={busy} onClose={onClose}>
         <form onSubmit={submit} className="form-grid" autoComplete="off">
           <div className="form-field">
-            <label>Exercise Name</label>
-            <input
-              autoFocus
+            <label htmlFor="modal-exercise">Exercise Name</label>
+            <input id="modal-exercise"
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
@@ -65,8 +72,8 @@ export default function AddExerciseModal({
           </div>
           
           <div className="form-field">
-            <label>Short Name (Optional)</label>
-            <input
+            <label htmlFor="modal-short">Short Name (Optional)</label>
+            <input id="modal-short"
               value={shortName}
               onChange={(e) => setShortName(e.target.value.toUpperCase())}
               placeholder="e.g., FS, DL, BP"
@@ -81,16 +88,16 @@ export default function AddExerciseModal({
           
           <label><input type="checkbox" checked={bodyweight}
             onChange={event => setBodyweight(event.target.checked)} /> Bodyweight exercise</label>
+          {error && <span className="input-error" role="alert">{error}</span>}
           <div className="form-actions">
-            <button type="button" className="ghost" onClick={onClose}>
+            <button type="button" className="ghost" disabled={busy} onClick={onClose}>
               Cancel
             </button>
-            <button className="primary" type="submit" disabled={!name.trim()}>
+            <button className="primary" type="submit" disabled={busy || !name.trim()}>
               {name.trim() ? 'Add Exercise' : 'Enter Exercise Name'}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

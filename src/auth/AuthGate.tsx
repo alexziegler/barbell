@@ -1,47 +1,55 @@
-// src/auth/AuthGate.tsx
 import { createContext, useEffect, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 
 export const Account = createContext('');
+const lastAccount = 'barbell:offline-account';
+
+// This marker identifies the local cache only. Sync still checks the current
+// Supabase session for every write, including after reconnecting.
+function offlineAccount() {
+  try { return !navigator.onLine ? localStorage.getItem(lastAccount) ?? '' : ''; }
+  catch { return ''; }
+}
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
-  const [ready, setReady] = useState(false);
   const [userId, setUserId] = useState('');
   const navigate = useNavigate();
-  const loc = useLocation();
 
   useEffect(() => {
-    let mounted = true;
-
-    // initial check
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      const hasSession = !!data.session;
-      setUserId(data.session?.user.id ?? '');
-      setReady(true);
-
-      if (!hasSession && loc.pathname !== '/login') navigate('/login');
-      if (hasSession && loc.pathname === '/login') navigate('/');
+    let active = true;
+    function select(id: string) {
+      if (!active) return;
+      try {
+        if (id) localStorage.setItem(lastAccount, id);
+        else localStorage.removeItem(lastAccount);
+      } catch { /* A live session still works without the offline marker. */ }
+      setUserId(id);
+      if (!id) navigate('/login', { replace: true });
+    }
+    const check = async () => {
+      const { data, error } = await supabase.auth.getSession();
+      // Supabase may need the network to renew an expired session. Only
+      // use the cached account for that transient failure, never on sign-out.
+      if (error?.name === 'AuthRetryableFetchError' && offlineAccount()) {
+        if (active) setUserId(offlineAccount());
+        return;
+      }
+      select(data.session?.user.id ?? '');
+    };
+    void check();
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (session) select(session.user.id);
+      else if (event === 'SIGNED_OUT') select('');
     });
-
-    // react to changes (password login, magic link, sign out)
-    const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
-      const hasSession = !!session;
-      setUserId(session?.user.id ?? '');
-      if (!hasSession && loc.pathname !== '/login') navigate('/login');
-      if (hasSession && loc.pathname === '/login') navigate('/');
-    });
-
+    window.addEventListener('online', check);
     return () => {
-      mounted = false;
+      active = false;
+      window.removeEventListener('online', check);
       sub.subscription.unsubscribe();
     };
-  }, [navigate, loc.pathname]);
+  }, [navigate]);
 
-  if (!ready) return <div className="container">Loading…</div>;
-  // While unauthenticated and redirecting to /login, render nothing to avoid flashes
-  if (!userId) return null;
-
+  if (!userId) return <div className="container" role="status">Loading…</div>;
   return <Account.Provider key={userId} value={userId}>{children}</Account.Provider>;
 }

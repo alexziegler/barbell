@@ -1,37 +1,30 @@
 import { createSetWriter } from '../utils/setWriter';
 import { useState } from 'react';
 import type { SetEntry } from '../types';
-import { deleteSet, restoreSet, getPRs, recomputePRs, upsertPRForSet } from '../lib/api';
+import { deleteSet, restoreSet, getPRs, recomputePRs } from '../lib/api';
 import type { ExercisePRSummary } from '../utils/prs';
 
 export function useSetMutation(
   refresh: () => Promise<void>,
-  setPRs?: (records: ExercisePRSummary[]) => void,
+  setPRs: (records: ExercisePRSummary[]) => void,
   onRemove?: (id: string) => void,
 ) {
-  const [undo, setUndo] = useState<{ added: string } | { deleted: SetEntry } | null>(null);
+  const [undo, setUndo] = useState<SetEntry | null>(null);
   const [run] = useState(createSetWriter);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  async function refreshRecords(id: string | void) {
-    const flags = id ? await upsertPRForSet(id).catch(error => {
-      console.warn('Incremental PR update failed. Rebuilding records.', error);
-      return null;
-    }) : null;
-    // The insert RPC already rebuilds all metrics for the affected exercise.
-    if (!flags) await recomputePRs();
-    if (setPRs) setPRs(await getPRs());
-    return flags;
+  async function refreshRecords() {
+    await recomputePRs();
+    setPRs(await getPRs());
   }
 
-  async function mutate(write: () => Promise<string | void>, afterWrite = refresh) {
+  async function mutate(write: () => Promise<void>, afterWrite = refresh) {
     const result = await run(async () => {
       setBusy(true);
       setMessage('');
-      const id = await write();
-      setUndo(id ? { added: id } : null);
-      return id;
+      await write();
+      setUndo(null);
     }, afterWrite, refreshRecords).catch(error => {
       console.error(error);
       setBusy(false);
@@ -58,7 +51,7 @@ export function useSetMutation(
   function remove(id: string) {
     let row: SetEntry;
     return mutate(async () => { row = await deleteSet(id); }, async () => {
-      setUndo({ deleted: row });
+      setUndo(row);
       onRemove?.(id);
       await refresh();
     });
@@ -66,15 +59,9 @@ export function useSetMutation(
 
   function undoLast() {
     if (!undo) return;
-    return mutate(async () => {
-      if ('deleted' in undo) await restoreSet(undo.deleted);
-      else {
-        await deleteSet(undo.added);
-        onRemove?.(undo.added);
-      }
-    });
+    return mutate(() => restoreSet(undo));
   }
 
-  const undoLabel = undo && ('deleted' in undo ? 'Set deleted' : 'Set added');
+  const undoLabel = undo && 'Set deleted';
   return { busy, message, mutate, remove, undoLast, undoLabel };
 }

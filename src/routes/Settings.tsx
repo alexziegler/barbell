@@ -1,9 +1,22 @@
+import { Install } from '../components/Install';
+import { useLog } from '../components/WorkoutSync';
 import { useEffect, useState } from 'react';
 import { signOut } from '../lib/api';
 import { supabase } from '../lib/supabaseClient';
 import { recomputePRs } from '../lib/api';
 
 export default function Settings() {
+  const { count, online } = useLog();
+  const [logoutError, setLogoutError] = useState(false);
+
+  async function logout() {
+    if (count && !confirm('Unsynced sets will remain on this device until you sign back in. Sign out?')) return;
+    try {
+      await signOut();
+    } catch {
+      setLogoutError(true);
+    }
+  }
 
   function RebuildPRs() {
     const [busy, setBusy] = useState(false);
@@ -40,20 +53,21 @@ export default function Settings() {
 
   return (
     <div className="page-container">
-      {/* Password */}
-      <div className="card form-grid" style={{ maxWidth: 520 }}>
-        <h3 className="mt-0">Password</h3>
-        <PasswordChanger />
-      </div>
-
-      <div className="card form-grid" style={{ maxWidth: 520 }}>
-        <h3 className="mt-0">Personal Records</h3>
-        <RebuildPRs />
-      </div>
-
-      {/* Sign out */}
+      <Install />
+      {!online && <p>Reconnect to change your password or rebuild records.</p>}
+      {online && <>
+        <div className="card form-grid" style={{ maxWidth: 520 }}>
+          <h3 className="mt-0">Password</h3>
+          <PasswordChanger />
+        </div>
+        <div className="card form-grid" style={{ maxWidth: 520 }}>
+          <h3 className="mt-0">Personal Records</h3>
+          <RebuildPRs />
+        </div>
+      </>}
       <div className="card">
-        <button className="ghost" onClick={() => signOut()}>Sign out</button>
+        {logoutError && <p role="alert">Could not sign out. Reconnect and try again.</p>}
+        <button className="ghost" onClick={logout}>Sign out</button>
       </div>
     </div>
   );
@@ -104,8 +118,8 @@ function PasswordChanger() {
     <div className="form-grid">
       {email && <div className="text-muted text-small">Signed in as <strong>{email}</strong></div>}
       <div className="form-field">
-        <label>New password</label>
-        <input
+        <label htmlFor="new-password">New password</label>
+        <input id="new-password"
           type="password"
           value={pw1}
           onChange={(e) => setPw1(e.target.value)}
@@ -114,8 +128,8 @@ function PasswordChanger() {
         />
       </div>
       <div className="form-field">
-        <label>Confirm password</label>
-        <input
+        <label htmlFor="confirm-password">Confirm password</label>
+        <input id="confirm-password"
           type="password"
           value={pw2}
           onChange={(e) => setPw2(e.target.value)}

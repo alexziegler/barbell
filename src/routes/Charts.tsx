@@ -296,8 +296,8 @@ export default function Charts() {
       <div className="card controls">
         <div className="controls__row">
           <div className="controls__field">
-            <label>Exercise</label>
-            <select value={exerciseId} onChange={(e) => setExerciseId(e.target.value)}>
+            <label htmlFor="chart-exercise">Exercise</label>
+            <select id="chart-exercise" value={exerciseId} onChange={(e) => setExerciseId(e.target.value)}>
               {exercises.map((e) => (
                 <option key={e.id} value={e.id}>{e.name}</option>
               ))}
@@ -305,8 +305,8 @@ export default function Charts() {
           </div>
 
           <div className="controls__field">
-            <label>Timeframe</label>
-            <select value={timeframe} onChange={(e) => setTimeframe(e.target.value as any)}>
+            <label htmlFor="chart-time">Timeframe</label>
+            <select id="chart-time" value={timeframe} onChange={(e) => setTimeframe(e.target.value as any)}>
               <option value="all">All time</option>
               <option value="1y">Last year</option>
               <option value="6m">Last 6 months</option>

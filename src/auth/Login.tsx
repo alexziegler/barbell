@@ -72,14 +72,14 @@ export default function Login() {
         {mode === 'password' ? (
           <form onSubmit={onPasswordLogin} className="form-grid">
             <div className="form-field">
-              <label>Email</label>
-              <input value={emailForPw} onChange={(e) => setEmailForPw(e.target.value)} placeholder="you@example.com" type="email" autoComplete="username" required />
+              <label htmlFor="login-email">Email</label>
+              <input id="login-email" value={emailForPw} onChange={(e) => setEmailForPw(e.target.value)} placeholder="you@example.com" type="email" autoComplete="username" required />
             </div>
             <div className="form-field">
-              <label>Password</label>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" required />
+              <label htmlFor="login-password">Password</label>
+              <input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" required />
             </div>
-            {err && <p className="text-danger">{err}</p>}
+            {err && <p role="alert" className="text-danger">{err}</p>}
             <div className="row justify-between items-center">
               <button className="primary" type="submit">Sign in</button>
               <button type="button" className="ghost" onClick={onForgot}>Forgot password?</button>
@@ -88,10 +88,10 @@ export default function Login() {
         ) : (
           <form onSubmit={onMagicLink} className="form-grid">
             <div className="form-field">
-              <label>Email</label>
-              <input value={emailForMagic} onChange={(e) => setEmailForMagic(e.target.value)} placeholder="you@example.com" required type="email" />
+              <label htmlFor="login-email">Email</label>
+              <input id="login-email" value={emailForMagic} onChange={(e) => setEmailForMagic(e.target.value)} placeholder="you@example.com" required type="email" />
             </div>
-            {err && <p className="text-danger">{err}</p>}
+            {err && <p role="alert" className="text-danger">{err}</p>}
             {!sent ? <button className="primary" type="submit">Send magic link</button> : <p>Check your email for a magic link.</p>}
           </form>
         )}

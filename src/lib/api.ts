@@ -49,7 +49,10 @@ export async function restoreSet(row: SetEntry) {
   if (error) throw error;
 }
 
-export async function signOut() { await supabase.auth.signOut(); }
+export async function signOut() {
+  const { error } = await supabase.auth.signOut();
+  if (error) throw error;
+}
 
 // After inserting a set, update PRs; returns which metrics are new PRs
 export async function upsertPRForSet(setId: string): Promise<{
@@ -128,36 +131,6 @@ export async function createExercise(input: { name: string; short_name: string |
     .single();
   if (error) throw error;
   return data as Exercise;
-}
-
-// Create a set (sets-only; uses performed_at)
-export async function addSetBare(set: {
-  user_id: string;
-  exercise_id: string;
-  weight: number;
-  reps: number;
-  rpe?: number | null;
-  failed?: boolean;
-  performed_at?: string;   // ISO string
-}) {
-  // The account comes from AuthGate. Supabase enforces ownership through RLS.
-  const payload = {
-    user_id: set.user_id,
-    exercise_id: set.exercise_id,
-    weight: set.weight,
-    reps: set.reps,
-    rpe: set.rpe ?? null,
-    failed: !!set.failed,
-    performed_at: set.performed_at ?? new Date().toISOString(),
-  };
-
-  const { data, error } = await supabase
-    .from('sets')
-    .insert(payload)
-    .select('*, exercise:exercises(*)')
-    .single();
-  if (error) throw error;
-  return data as SetEntry & { exercise: Exercise };
 }
 
 // List sets for a specific local day [start, end)

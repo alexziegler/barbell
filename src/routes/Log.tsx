@@ -3,13 +3,13 @@ import { Rest } from '../components/RestTimer';
 import UndoNotice from '../components/UndoNotice';
 import { lastWorkingSet } from '../utils/logging';
 import { localDay } from '../utils/workout';
-import { useSetMutation } from '../hooks/useSetMutation';
-import { useContext, useEffect, useState, useMemo, useRef } from 'react';
+import { useLog } from '../components/WorkoutSync';
+import { useContext, useState, useMemo, useRef } from 'react';
 import { NotebookPen, BarChart2, Dumbbell, Edit3, Trash2 } from 'lucide-react';
 import ExercisePicker from '../components/ExercisePicker';
 import SetEditor from '../components/SetEditor';
 import EditSetModal from '../components/EditSetModal';
-import { addSetBare, listSetsByDay, updateSet, getExercises, type WorkoutSet } from '../lib/api';
+import type { WorkoutSet } from '../lib/api';
 import { formatNumber } from '../utils/format';
 import type { Exercise } from '../types';
 import useSessionState from '../hooks/useSessionState';
@@ -18,14 +18,6 @@ import type { PRMetric } from '../utils/prs';
 interface GroupedExercise {
   exercise: Exercise;
   sets: WorkoutSet[];
-}
-
-interface SetPatch {
-  weight?: number;
-  reps?: number;
-  rpe?: number | null;
-  failed?: boolean;
-  performed_at?: string;
 }
 
 const METRIC_ORDER: PRMetric[] = ['weight', '1rm', 'volume'];
@@ -56,11 +48,14 @@ export default function Log() {
 
   const userId = useContext(Account);
   const rest = useContext(Rest)!;
-  const [today, setToday] = useState(localDay);
+  const log = useLog();
+  const { today, exercises } = log;
+  const sets = useMemo(() => log.rows.filter(row => localDay(new Date(row.performed_at)) === today), [log.rows, today]);
   const [exerciseId, setExerciseId] = useSessionState<string | null>('log:exerciseId:' + userId, null);
-  const [celebration, setCelebration] = useState('');
-  const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [sets, setSets] = useState<WorkoutSet[]>([]);
+  const [undo, setUndo] = useState<{ kind: 'insert' | 'delete'; row: WorkoutSet } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const locked = useRef(false);
+  const busy = saving || log.storageFailed;
   const [editingSetId, setEditingSetId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const editingSet = useMemo(() => sets.find(s => s.id === editingSetId) || null, [editingSetId, sets]);
@@ -71,74 +66,54 @@ export default function Log() {
     exercises.find(e => e.id === exerciseId), [exercises, exerciseId]
   );
 
-  // Load data
-  useEffect(() => { 
-    getExercises().then(setExercises).catch(err => {
-      console.error('Failed to load exercises:', err);
-      setError('Failed to load exercises');
-    }); 
-  }, []);
-
-  const revision = useRef(0);
-  const refreshSets = async () => {
-    const request = ++revision.current;
-    const day = localDay();
-    setToday(day);
-    const rows = await listSetsByDay(day);
-    if (request === revision.current) setSets(rows);
-  };
-  const { busy, message, mutate, remove, undoLast, undoLabel } = useSetMutation(async () => {
-    setEditingSetId(null);
-    setCelebration('');
-    await refreshSets();
-  }, undefined, rest.cancelSet);
-
-  useEffect(() => {
-    let timer: number;
-    function loadToday() {
-      refreshSets().catch(() => setError("Failed to load today's sets"));
-      const midnight = new Date();
-      midnight.setHours(24, 0, 0, 0);
-      timer = window.setTimeout(loadToday, Math.max(0, midnight.getTime() - Date.now()));
-    }
-    loadToday();
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  const onAddSet = async (s: { weight: number; reps: number; rpe?: number|null; failed?: boolean; performed_at?: string }) => {
-    if (!exerciseId) { 
-      setError('Please select an exercise first');
-      return; 
-    }
-    
+  async function save(kind: 'insert' | 'update' | 'delete', row: WorkoutSet, reversing = false) {
+    if (locked.current) return;
+    locked.current = true;
+    setSaving(true);
     setError(null);
-    setCelebration('');
-    const flags = await mutate(async () => {
-      const row = await addSetBare({ ...s, user_id: userId, exercise_id: exerciseId });
-      revision.current++;
-      rest.start(rest.durations[exerciseId], selectedExercise?.name ?? 'Rest', row.id, Date.parse(row.performed_at));
-      setSets(current => [...current.filter(item => item.id !== row.id), row]);
-      return row.id;
-    }, async () => { if (today !== localDay()) await refreshSets(); });
-    if (!flags) return;
-    const hits = { weight: flags.new_weight, '1rm': flags.new_1rm, volume: flags.new_volume };
-    const labels = METRIC_ORDER.filter(metric => hits[metric]).map(metric => METRIC_LABEL[metric]);
-    if (flags.club_reached_1000) setCelebration('You reached the 1,000 lb club!');
-    else if (labels.length) setCelebration('New record · ' + labels.join(' / '));
+    try {
+      await log.save(kind, row);
+      setEditingSetId(null);
+      setUndo(reversing || kind === 'update' ? null : { kind, row });
+      if (kind === 'delete') rest.cancelSet(row.id);
+      if (kind === 'insert' && !reversing) {
+        rest.start(rest.durations[row.exercise_id], row.exercise.name, row.id, Date.parse(row.performed_at));
+      }
+    } catch {
+      setError('Could not save on this device. Check available storage and try again.');
+    } finally {
+      locked.current = false;
+      setSaving(false);
+    }
+  }
+
+  const onAddSet = (input: Pick<WorkoutSet, 'weight' | 'reps' | 'rpe' | 'failed' | 'performed_at'>) => {
+    if (!selectedExercise) return;
+    return save('insert', { ...input, id: crypto.randomUUID(), user_id: userId,
+      exercise_id: selectedExercise.id, exercise: selectedExercise, notes: null, created_at: new Date().toISOString() });
   };
 
-  const onSaveSet = (id: string, patch: SetPatch) =>
-    mutate(async () => { await updateSet(id, patch); });
+  function onDelete(id: string) {
+    const row = sets.find(item => item.id === id);
+    if (row) void save('delete', row);
+  }
 
-  const onDelete = (id: string) => {
-    return remove(id);
-  };
+  function undoLast() {
+    if (undo) void save(undo.kind === 'insert' ? 'delete' : 'insert', undo.row, true);
+  }
+
+  const flags = undo?.kind === 'insert' && log.record?.id === undo.row.id ? log.record.flags : null;
+  const hits = { weight: flags?.new_weight, '1rm': flags?.new_1rm, volume: flags?.new_volume };
+  const labels = METRIC_ORDER.filter(metric => hits[metric]).map(metric => METRIC_LABEL[metric]);
+  const undoLabel = !undo ? null : undo.kind === 'delete' ? 'Set deleted'
+    : flags?.club_reached_1000 ? 'You reached the 1,000 lb club!'
+    : labels.length ? 'New record · ' + labels.join(' / ') : 'Set added';
 
   return (
     <div className="page-container">
-      {message && <p role="alert">{message}</p>}
+
       {error && (
-        <div className="error-message">
+        <div className="error-message" role="alert">
           {error}
           <button 
             className="error-dismiss" 
@@ -159,7 +134,7 @@ export default function Log() {
         
         {/* Exercise Selection */}
         <div className="mb-lg mt-lg">
-          <ExercisePicker exercises={exercises} busy={busy} value={selectedExercise?.id ?? null} onChange={setExerciseId} onCreated={ex => setExercises(list => [...list, ex])} />
+          <ExercisePicker exercises={exercises} busy={busy} value={selectedExercise?.id ?? null} onChange={setExerciseId} onCreated={log.addExercise} />
         </div>
 
         {/* Set Editor */}
@@ -252,7 +227,7 @@ export default function Log() {
           </div>
         )}
       </div>
-    <UndoNotice label={celebration || undoLabel} busy={busy} onUndo={undoLast} />
+    <UndoNotice label={undoLabel} busy={busy} onUndo={undoLast} />
     {/* Edit Set Modal */}
     <EditSetModal
       busy={busy}
@@ -263,7 +238,8 @@ export default function Log() {
       onDelete={editingSet ? (() => onDelete(editingSet.id)) : undefined}
       onSave={(patch) => {
         if (!editingSet) return;
-        onSaveSet(editingSet.id, patch);
+        const exercise = exercises.find(ex => ex.id === patch.exercise_id);
+        if (exercise) void save('update', { ...editingSet, ...patch, exercise });
       }}
     />
     </div>
