@@ -1,7 +1,9 @@
+import { Rest } from '../components/RestTimer';
+import UndoNotice from '../components/UndoNotice';
 import { useSetMutation } from '../hooks/useSetMutation';
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useRef, useEffect, useMemo, useState } from "react";
 import { Trophy, Medal, Dumbbell, Search, ChevronDown, ChevronUp, Edit3, XOctagon } from "lucide-react";
-import { getExercises, listRecentDays, listSetsByDay, updateSet, deleteSet, listExerciseBadgesForDays, getPRs } from "../lib/api";
+import { getExercises, listWorkouts, updateSet, getPRs, type WorkoutDay, type WorkoutSet } from "../lib/api";
 import { formatNumber } from "../utils/format";
 import EditSetModal from "../components/EditSetModal";
 import type { Exercise } from "../types";
@@ -21,16 +23,15 @@ function formatMonthYear(isoLike: string | Date) {
 }
 
 type DayKey = string; // "YYYY-MM-DD"
-type DaySummary = { labels: string[]; exerciseIds: string[] };
-
 export default function History() {
-  // Days & sets
-  const [days, setDays] = useState<DayKey[]>([]);
-  const [expanded, setExpanded] = useState<Record<DayKey, any[]>>({});
-
-  // Exercises (for badges and editor dropdown)
+  const rest = useContext(Rest)!;
+  const [days, setDays] = useState<WorkoutDay[]>([]);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [badgesByDay, setBadgesByDay] = useState<Record<DayKey, DaySummary>>({});
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const request = useRef(0);
 
   // Personal Records
   const [prs, setPRs] = useState<ExercisePRSummary[]>([]);
@@ -41,60 +42,44 @@ export default function History() {
   // Filters
   const [filterExerciseId, setFilterExerciseId] = useState<string>("");
 
-  // Editing
-  const [editingSet, setEditingSet] = useState<{ day: DayKey; set: any } | null>(null);
+  const [editingSet, setEditingSet] = useState<WorkoutSet | null>(null);
 
-  async function loadDays() {
-    const recent = await listRecentDays(60);
-    const badges = await listExerciseBadgesForDays(recent);
-    setDays(recent);
-    setBadgesByDay(badges);
+  async function loadDays(append = false, limit = 20) {
+    const current = ++request.current;
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const cursor = append ? days[days.length - 1]?.day : undefined;
+      const result = await listWorkouts(filterExerciseId, cursor, limit);
+      if (current !== request.current) return;
+      setDays(prev => append ? [...prev, ...result.days] : result.days);
+      setMore(result.more);
+    } catch (error) {
+      if (current === request.current) setLoadError(true);
+      throw error;
+    } finally {
+      if (current === request.current) setLoading(false);
+    }
   }
 
   useEffect(() => {
+    setDays([]);
+    setExpanded({});
+    setMore(false);
     loadDays().catch(console.error);
+  }, [filterExerciseId]);
+
+  useEffect(() => {
     getExercises().then(setExercises).catch(console.error);
     getPRs().then(setPRs).catch(console.error);
   }, []);
 
-  const { busy, message, mutate } = useSetMutation(async () => {
+  const { busy, message, mutate, remove, undoLast, undoLabel } = useSetMutation(async () => {
     setEditingSet(null);
-    // A date edit can move a set between two expanded days.
-    await Promise.all([loadDays(), ...Object.keys(expanded).map(async day => {
-      const sets = await listSetsByDay(day);
-      setExpanded(current => current[day] ? { ...current, [day]: sets } : current);
-    })]);
-  }, setPRs);
+    await loadDays(false, Math.max(20, days.length));
+  }, setPRs, rest.cancelSet);
 
-  // Fetch sets for a day on expand
-  const toggleDay = async (day: DayKey) => {
-    if (expanded[day]) {
-      const { [day]: _, ...rest } = expanded;
-      setExpanded(rest);
-      return;
-    }
-    const sets = await listSetsByDay(day);
-    setExpanded((cur) => ({ ...cur, [day]: sets }));
-  };
-
-  // Filter logic applied per-day (client-side)
-  const applyFilters = (sets: any[]) => {
-    if (!sets?.length) return sets;
-    if (!filterExerciseId) return sets;
-    return sets.filter((s) => s.exercise_id === filterExerciseId);
-  };
-
-  const visibleDays = useMemo(() => {
-    if (!filterExerciseId) return days;
-    return days.filter((day) => {
-      const summary = badgesByDay[day];
-      if (summary?.exerciseIds.includes(filterExerciseId)) return true;
-      const daySets = expanded[day];
-      return !!daySets?.some((s) => s.exercise_id === filterExerciseId);
-    });
-  }, [days, badgesByDay, expanded, filterExerciseId]);
-
-  const hasNoMatches = filterExerciseId !== "" && visibleDays.length === 0;
+  const hasNoMatches = filterExerciseId !== "" && !loading && !loadError && days.length === 0;
 
   // 1000 lb club progress (Bench, Deadlift, Squat based on 1RM PRs)
   const thousandLb = useMemo(() => computeThousandLbProgress(prs), [prs]);
@@ -108,7 +93,7 @@ export default function History() {
         <div className="form-row items-end">
           <div className="form-field">
             <label>Filter by exercise</label>
-            <select value={filterExerciseId} onChange={(e) => setFilterExerciseId(e.target.value)}>
+            <select disabled={busy} value={filterExerciseId} onChange={(e) => setFilterExerciseId(e.target.value)}>
               <option value="">All exercises</option>
               {exercises.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -120,7 +105,7 @@ export default function History() {
           {filterExerciseId && (
             <button
               className="ghost"
-              onClick={() => setFilterExerciseId("")}
+              disabled={busy} onClick={() => setFilterExerciseId("")}
             >
               Clear
             </button>
@@ -290,6 +275,7 @@ export default function History() {
       </div>
 
       {/* Day list */}
+      {!loading && !loadError && !days.length && !filterExerciseId && <p>No workouts yet.</p>}
       {hasNoMatches ? (
         <div className="empty-state">
           <div className="empty-state__icon text-primary">
@@ -299,12 +285,10 @@ export default function History() {
           <div className="empty-state__subtitle">Try another exercise or clear the filter.</div>
         </div>
       ) : (
-        visibleDays.map((day, index) => {
-          const daySets = applyFilters(expanded[day]);
-          const summary = badgesByDay[day];
-          const badges = summary?.labels ?? [];
-          
-          const prevDay = visibleDays[index - 1];
+        days.map(({ day, sets }, index) => {
+          const daySets = expanded[day] ? sets : null;
+          const badges = [...new Set(sets.map(s => s.exercise.short_name ?? s.exercise.name))].sort();
+          const prevDay = days[index - 1]?.day;
           const showMonthHeader = index === 0 ||
             !prevDay ||
             day.slice(0, 7) !== prevDay.slice(0, 7);
@@ -334,7 +318,7 @@ export default function History() {
                       </>
                     )}
                   </div>
-                  <button className="ghost btn-icon" onClick={() => toggleDay(day)} aria-label={daySets ? 'Collapse day' : 'Expand day'}>
+                  <button className="ghost btn-icon" onClick={() => setExpanded(prev => ({ ...prev, [day]: !prev[day] }))} aria-label={daySets ? 'Collapse day' : 'Expand day'}>
                     {daySets ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   </button>
                 </div>
@@ -344,13 +328,8 @@ export default function History() {
                       day={day}
                       sets={daySets}
                       exercises={exercises}
-                      onEdit={(s) => !busy && setEditingSet({ day, set: s })}
+                      onEdit={(s) => !busy && !loading && setEditingSet(s)}
                     />
-                  </div>
-                )}
-                {daySets && daySets.length === 0 && (
-                  <div className="empty-state empty-state--small">
-                    <div className="empty-state__title">No sets match this filter</div>
                   </div>
                 )}
               </div>
@@ -359,18 +338,25 @@ export default function History() {
         })
       )}
 
-      {/* Edit Set Modal for History */}
+      {loading && <p role="status">Loading workouts…</p>}
+      {loadError && <p role="alert">Could not load workouts.</p>}
+      {!loading && (loadError || more) && <button disabled={busy}
+        onClick={() => loadDays(!loadError, loadError ? Math.max(days.length, 20) : 20).catch(console.error)}>
+        {loadError ? 'Retry' : 'Load older workouts'}
+      </button>}
+      <UndoNotice label={undoLabel} busy={busy || loading} onUndo={undoLast} />
+
       <EditSetModal
         busy={busy}
         open={!!editingSet}
-        set={editingSet?.set ?? null}
+        set={editingSet}
         exercises={exercises}
         onClose={() => setEditingSet(null)}
         onSave={(patch) => {
-          if (editingSet) mutate(async () => { await updateSet(editingSet.set.id, patch); });
+          if (editingSet) mutate(async () => { await updateSet(editingSet.id, patch); });
         }}
         onDelete={editingSet ? (() => {
-          if (confirm('Delete this set?')) mutate(() => deleteSet(editingSet.set.id));
+          remove(editingSet.id);
         }) : undefined}
       />
     </div>

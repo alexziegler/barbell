@@ -6,9 +6,11 @@ import App from './App';
 import Login from './auth/Login';
 import Log from './routes/Log';
 import History from './routes/History';
-import Charts from './routes/Charts';
+
 import Settings from './routes/Settings';
 import AuthGate from './auth/AuthGate';
+
+const Charts = React.lazy(() => import('./routes/Charts'));
 
 const router = createBrowserRouter([
   {
@@ -21,7 +23,7 @@ const router = createBrowserRouter([
     children: [
       { path: '/', element: <Log /> },
       { path: '/history', element: <History /> },
-      { path: '/charts', element: <Charts /> },
+      { path: '/charts', element: <React.Suspense fallback={<p role="status">Loading charts…</p>}><Charts /></React.Suspense> },
       { path: '/settings', element: <Settings /> },
     ],
   },

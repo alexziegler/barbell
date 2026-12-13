@@ -1,12 +1,15 @@
 import { createSetWriter } from '../utils/setWriter';
 import { useState } from 'react';
-import { getPRs, recomputePRs, upsertPRForSet } from '../lib/api';
+import type { SetEntry } from '../types';
+import { deleteSet, restoreSet, getPRs, recomputePRs, upsertPRForSet } from '../lib/api';
 import type { ExercisePRSummary } from '../utils/prs';
 
 export function useSetMutation(
   refresh: () => Promise<void>,
-  setPRs: (records: ExercisePRSummary[]) => void,
+  setPRs?: (records: ExercisePRSummary[]) => void,
+  onRemove?: (id: string) => void,
 ) {
+  const [undo, setUndo] = useState<{ added: string } | { deleted: SetEntry } | null>(null);
   const [run] = useState(createSetWriter);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -18,17 +21,18 @@ export function useSetMutation(
     }) : null;
     // The insert RPC already rebuilds all metrics for the affected exercise.
     if (!flags) await recomputePRs();
-    const records = await getPRs();
-    setPRs(records);
-    return { records, flags };
+    if (setPRs) setPRs(await getPRs());
+    return flags;
   }
 
-  async function mutate(write: () => Promise<string | void>) {
+  async function mutate(write: () => Promise<string | void>, afterWrite = refresh) {
     const result = await run(async () => {
       setBusy(true);
       setMessage('');
-      return write();
-    }, refresh, refreshRecords).catch(error => {
+      const id = await write();
+      setUndo(id ? { added: id } : null);
+      return id;
+    }, afterWrite, refreshRecords).catch(error => {
       console.error(error);
       setBusy(false);
       alert('Could not confirm the change. Check your workout before retrying.');
@@ -51,5 +55,26 @@ export function useSetMutation(
     return prs.status === 'fulfilled' ? prs.value : undefined;
   }
 
-  return { busy, message, mutate };
+  function remove(id: string) {
+    let row: SetEntry;
+    return mutate(async () => { row = await deleteSet(id); }, async () => {
+      setUndo({ deleted: row });
+      onRemove?.(id);
+      await refresh();
+    });
+  }
+
+  function undoLast() {
+    if (!undo) return;
+    return mutate(async () => {
+      if ('deleted' in undo) await restoreSet(undo.deleted);
+      else {
+        await deleteSet(undo.added);
+        onRemove?.(undo.added);
+      }
+    });
+  }
+
+  const undoLabel = undo && ('deleted' in undo ? 'Set deleted' : 'Set added');
+  return { busy, message, mutate, remove, undoLast, undoLabel };
 }

@@ -1,3 +1,4 @@
+import { RestProvider } from './components/RestTimer';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { NotebookPen, History, LineChart, Settings as SettingsIcon } from 'lucide-react';
@@ -30,7 +31,7 @@ export default function App() {
       )}
 
       <main className={`app-main ${isMobile ? 'app-main-mobile' : ''}`}>
-        <Outlet />
+        <RestProvider><Outlet /></RestProvider>
       </main>
       
       {isMobile && (

@@ -1,33 +1,23 @@
+import { Account } from '../auth/AuthGate';
+import { Rest } from '../components/RestTimer';
+import UndoNotice from '../components/UndoNotice';
+import { lastWorkingSet } from '../utils/logging';
 import { localDay } from '../utils/workout';
 import { useSetMutation } from '../hooks/useSetMutation';
-import { useEffect, useState, useMemo } from 'react';
+import { useContext, useEffect, useState, useMemo, useRef } from 'react';
 import { NotebookPen, BarChart2, Dumbbell, Edit3, Trash2 } from 'lucide-react';
 import ExercisePicker from '../components/ExercisePicker';
 import SetEditor from '../components/SetEditor';
 import EditSetModal from '../components/EditSetModal';
-import { addSetBare, listSetsByDay, updateSet, deleteSet, getExercises, getPRs } from '../lib/api';
+import { addSetBare, listSetsByDay, updateSet, getExercises, type WorkoutSet } from '../lib/api';
 import { formatNumber } from '../utils/format';
 import type { Exercise } from '../types';
 import useSessionState from '../hooks/useSessionState';
-import { detectImprovedMetrics, computeThousandLbProgress, type ExercisePRSummary, type PRMetric } from '../utils/prs';
-// Units fixed to kg
-
-// Types
-interface SetData {
-  id: string;
-  exercise_id: string;
-  weight: number;
-  reps: number;
-  rpe: number | null;
-  failed: boolean;
-  notes: string | null;
-  created_at: string;
-  exercise?: Exercise;
-}
+import type { PRMetric } from '../utils/prs';
 
 interface GroupedExercise {
   exercise: Exercise;
-  sets: SetData[];
+  sets: WorkoutSet[];
 }
 
 interface SetPatch {
@@ -46,12 +36,12 @@ const METRIC_LABEL: Record<PRMetric, string> = {
 };
 
 // Helper functions
-const groupSetsByExercise = (sets: SetData[]): GroupedExercise[] => {
+const groupSetsByExercise = (sets: WorkoutSet[]): GroupedExercise[] => {
   const grouped = sets.reduce((acc, set) => {
     const exerciseId = set.exercise_id;
     if (!acc[exerciseId]) {
       acc[exerciseId] = {
-        exercise: set.exercise!,
+        exercise: set.exercise,
         sets: []
       };
     }
@@ -64,10 +54,13 @@ const groupSetsByExercise = (sets: SetData[]): GroupedExercise[] => {
 
 export default function Log() {
 
-  const [exerciseId, setExerciseId] = useSessionState<string | null>('log:exerciseId', null);
+  const userId = useContext(Account);
+  const rest = useContext(Rest)!;
+  const [today, setToday] = useState(localDay);
+  const [exerciseId, setExerciseId] = useSessionState<string | null>('log:exerciseId:' + userId, null);
+  const [celebration, setCelebration] = useState('');
   const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [sets, setSets] = useState<SetData[]>([]);
-  const [prs, setPRs] = useState<ExercisePRSummary[]>([]);
+  const [sets, setSets] = useState<WorkoutSet[]>([]);
   const [editingSetId, setEditingSetId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const editingSet = useMemo(() => sets.find(s => s.id === editingSetId) || null, [editingSetId, sets]);
@@ -86,19 +79,19 @@ export default function Log() {
     }); 
   }, []);
 
-  useEffect(() => {
-    getPRs().then(setPRs).catch(err => {
-      console.error('Failed to load PRs:', err);
-    });
-  }, []);
-
+  const revision = useRef(0);
   const refreshSets = async () => {
-    setSets(await listSetsByDay(localDay()));
+    const request = ++revision.current;
+    const day = localDay();
+    setToday(day);
+    const rows = await listSetsByDay(day);
+    if (request === revision.current) setSets(rows);
   };
-  const { busy, message, mutate } = useSetMutation(async () => {
+  const { busy, message, mutate, remove, undoLast, undoLabel } = useSetMutation(async () => {
     setEditingSetId(null);
+    setCelebration('');
     await refreshSets();
-  }, setPRs);
+  }, undefined, rest.cancelSet);
 
   useEffect(() => {
     let timer: number;
@@ -119,41 +112,26 @@ export default function Log() {
     }
     
     setError(null);
-    const prevPR = prs.find(pr => pr.exerciseId === exerciseId) ?? null;
-    const prevClub = computeThousandLbProgress(prs);
-    const result = await mutate(async () => {
-      const inserted = await addSetBare({ ...s, exercise_id: exerciseId });
-      return inserted.id;
-    });
-    if (!result) return;
-    const { records: latestPRs, flags: prResponse } = result;
-    const nextPR = latestPRs.find(pr => pr.exerciseId === exerciseId) ?? null;
-    const metricsHit = new Set<PRMetric>();
-
-    if (prResponse?.new_weight) metricsHit.add('weight');
-    if (prResponse?.new_1rm) metricsHit.add('1rm');
-    if (prResponse?.new_volume) metricsHit.add('volume');
-
-    detectImprovedMetrics(prevPR, nextPR).forEach(metric => metricsHit.add(metric));
-
-    if (metricsHit.size) {
-      const exName = selectedExercise?.name ?? 'Exercise';
-      const labels = METRIC_ORDER.filter(metric => metricsHit.has(metric)).map(metric => METRIC_LABEL[metric]);
-      alert(`🎉 New PR (${labels.join(' & ')}): ${exName}`);
-    }
-
-    const nextClub = computeThousandLbProgress(latestPRs);
-    const reachedClub = (!prevClub.reachedTarget && nextClub.reachedTarget) || !!prResponse?.club_reached_1000;
-    if (reachedClub) {
-      alert('💯 Congrats! You just reached the 1000 lb club!');
-    }
+    setCelebration('');
+    const flags = await mutate(async () => {
+      const row = await addSetBare({ ...s, user_id: userId, exercise_id: exerciseId });
+      revision.current++;
+      rest.start(rest.durations[exerciseId], selectedExercise?.name ?? 'Rest', row.id, Date.parse(row.performed_at));
+      setSets(current => [...current.filter(item => item.id !== row.id), row]);
+      return row.id;
+    }, async () => { if (today !== localDay()) await refreshSets(); });
+    if (!flags) return;
+    const hits = { weight: flags.new_weight, '1rm': flags.new_1rm, volume: flags.new_volume };
+    const labels = METRIC_ORDER.filter(metric => hits[metric]).map(metric => METRIC_LABEL[metric]);
+    if (flags.club_reached_1000) setCelebration('You reached the 1,000 lb club!');
+    else if (labels.length) setCelebration('New record · ' + labels.join(' / '));
   };
 
   const onSaveSet = (id: string, patch: SetPatch) =>
     mutate(async () => { await updateSet(id, patch); });
 
   const onDelete = (id: string) => {
-    if (confirm('Delete this set?')) return mutate(() => deleteSet(id));
+    return remove(id);
   };
 
   return (
@@ -181,15 +159,18 @@ export default function Log() {
         
         {/* Exercise Selection */}
         <div className="mb-lg mt-lg">
-          <ExercisePicker value={exerciseId} onChange={setExerciseId} onCreated={ex => setExercises(list => [...list, ex])} />
+          <ExercisePicker exercises={exercises} busy={busy} value={selectedExercise?.id ?? null} onChange={setExerciseId} onCreated={ex => setExercises(list => [...list, ex])} />
         </div>
 
         {/* Set Editor */}
-        {exerciseId && (
-          <SetEditor bodyweight={!!selectedExercise?.is_bodyweight} busy={busy} onAdd={onAddSet} units={'kg'} />
+        {selectedExercise && (
+          <SetEditor key={selectedExercise.id + today} exercise={selectedExercise} today={today}
+            latest={lastWorkingSet(sets.filter(set => set.exercise_id === exerciseId))}
+            busy={busy} onAdd={onAddSet} />
         )}
-        
-        {!exerciseId && (
+
+
+        {!selectedExercise && (
           <div className="empty-state empty-state--small">
             <div className="empty-state__icon text-primary"><Dumbbell size={32} /></div>
             <div className="empty-state__title">Select an exercise to start logging sets</div>
@@ -223,7 +204,7 @@ export default function Log() {
                         </div>
                         
                         <div className="exercise-sets">
-                  {exerciseSets.map((s: SetData) => (
+                  {exerciseSets.map((s: WorkoutSet) => (
                       <div key={s.id} className="set-row">
                         <div className="set-info">
                           <span className="set-weight">{Number(s.weight) === 0 ? "Bodyweight" : formatNumber(Number(s.weight))}</span>
@@ -271,6 +252,7 @@ export default function Log() {
           </div>
         )}
       </div>
+    <UndoNotice label={celebration || undoLabel} busy={busy} onUndo={undoLast} />
     {/* Edit Set Modal */}
     <EditSetModal
       busy={busy}

@@ -1,3 +1,4 @@
+import { lastWorkingSet, workoutPage } from '../utils/logging';
 import { supabase } from './supabaseClient';
 import type { Exercise, SetEntry } from '../types';
 import { localDay } from '../utils/workout';
@@ -37,8 +38,14 @@ export async function updateSet(
   return data as SetEntry;
 }
 
-export async function deleteSet(id: string): Promise<void> {
-  const { error } = await supabase.from('sets').delete().eq('id', id);
+export async function deleteSet(id: string): Promise<SetEntry> {
+  const { data, error } = await supabase.from('sets').delete().eq('id', id).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function restoreSet(row: SetEntry) {
+  const { error } = await supabase.from('sets').insert(row);
   if (error) throw error;
 }
 
@@ -125,6 +132,7 @@ export async function createExercise(input: { name: string; short_name: string |
 
 // Create a set (sets-only; uses performed_at)
 export async function addSetBare(set: {
+  user_id: string;
   exercise_id: string;
   weight: number;
   reps: number;
@@ -132,11 +140,9 @@ export async function addSetBare(set: {
   failed?: boolean;
   performed_at?: string;   // ISO string
 }) {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const payload: any = {
-    user_id: user.id,
+  // The account comes from AuthGate. Supabase enforces ownership through RLS.
+  const payload = {
+    user_id: set.user_id,
     exercise_id: set.exercise_id,
     weight: set.weight,
     reps: set.reps,
@@ -168,59 +174,32 @@ export async function listSetsByDay(dayISO: string) {
   return data as (SetEntry & { exercise: Exercise })[];
 }
 
-// Recent days that have sets (for History)
-export async function listRecentDays(limit = 30) {
-  const { data, error } = await supabase
-    .from('sets')
-    .select('performed_at, created_at')  // ← include created_at as fallback
-    .order('performed_at', { ascending: false })
-    .limit(1000);
-  if (error) throw error;
+export type WorkoutSet = SetEntry & { exercise: Exercise };
+export type WorkoutDay = { day: string; sets: WorkoutSet[] };
 
-  const seen = new Set<string>();
-  const days: string[] = [];
-  for (const r of (data ?? []) as { performed_at: string | null; created_at: string }[]) {
-    const d = new Date(r.performed_at ?? r.created_at);
-    const key = localDay(d);
-    if (!seen.has(key)) { seen.add(key); days.push(key); }
-    if (days.length >= limit) break;
-  }
-  return days;
+export function listWorkouts(exerciseId: string, before?: string, limit = 20) {
+  return workoutPage<WorkoutSet>(async (offset, size) => {
+    let query = supabase.from('sets').select('*, exercise:exercises(*)')
+      .order('performed_at', { ascending: false }).order('id', { ascending: false });
+    if (exerciseId) query = query.eq('exercise_id', exerciseId);
+    if (before) query = query.lt('performed_at', localDayStartISO(before));
+    const { data, error } = await query.range(offset, offset + size - 1);
+    if (error) throw error;
+    return data as WorkoutSet[];
+  }, row => localDay(new Date(row.performed_at)), limit, limit === 1 ? 24 : 250);
 }
 
-
-// Return a mapping of day ("YYYY-MM-DD") -> array of distinct exercise labels (short_name || name)
-export async function listExerciseBadgesForDays(days: string[]) {
-  if (!days.length) return {} as Record<string, { labels: string[]; exerciseIds: string[] }>;
-  // Compute a single time window to fetch once
-  const sorted = [...days].sort();
-  const startISO = localDayStartISO(sorted[0]);
-  const endISO = localNextDayStartISO(sorted[sorted.length - 1]);
-
-  const { data, error } = await supabase
-    .from('sets')
-    .select('performed_at, exercise_id, exercise:exercises(name, short_name)')
-    .gte('performed_at', startISO)
-    .lt('performed_at', endISO);
+export async function previousWorkout(exerciseId: string, today: string) {
+  const { days, more } = await listWorkouts(exerciseId, today, 1);
+  const previous = days[0];
+  const last = lastWorkingSet(previous?.sets ?? []);
+  if (last || !more) return { previous, last };
+  // An entire session may consist of failed attempts or warm-ups.
+  const { data, error } = await supabase.from('sets').select('*')
+    .eq('exercise_id', exerciseId).lt('performed_at', localDayStartISO(previous.day))
+    .eq('failed', false).or('notes.is.null,notes.neq.Warm-up')
+    .order('performed_at', { ascending: false }).order('id', { ascending: false })
+    .limit(1).maybeSingle();
   if (error) throw error;
-
-  const labelMap: Record<string, Set<string>> = {};
-  const idMap: Record<string, Set<string>> = {};
-  for (const row of (data ?? []) as any[]) {
-    const d = new Date(row.performed_at);
-    const key = localDay(d);
-    const label = row.exercise?.short_name ?? row.exercise?.name ?? "—";
-    if (!labelMap[key]) labelMap[key] = new Set<string>();
-    if (!idMap[key]) idMap[key] = new Set<string>();
-    labelMap[key].add(label);
-    if (row.exercise_id) idMap[key].add(row.exercise_id as string);
-  }
-
-  const out: Record<string, { labels: string[]; exerciseIds: string[] }> = {};
-  for (const day of Object.keys({ ...labelMap, ...idMap })) {
-    const labels = Array.from(labelMap[day] ?? []).sort();
-    const exerciseIds = Array.from(idMap[day] ?? []).sort();
-    out[day] = { labels, exerciseIds };
-  }
-  return out;
+  return { previous, last: data as SetEntry | null };
 }
