@@ -1,3 +1,4 @@
+import type { Exercise } from '../types';
 import { useEffect, useState } from 'react';
 import { createExercise } from '../lib/api';
 
@@ -23,13 +24,14 @@ export default function AddExerciseModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: (ex: {id: string; name: string; short_name: string | null}) => void;
+  onCreated: (ex: Exercise) => void;
 }) {
+  const [bodyweight, setBodyweight] = useState(false);
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
 
   useEffect(() => {
-    if (open) { setName(''); setShortName(''); }
+    if (open) { setBodyweight(false); setName(''); setShortName(''); }
   }, [open]);
 
   if (!open) return null;
@@ -37,8 +39,8 @@ export default function AddExerciseModal({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const s = shortName.trim() || suggestShort(name);
-    const ex = await createExercise({ name, short_name: s || null });
-    onCreated({ id: ex.id, name: ex.name, short_name: ex.short_name ?? null });
+    const ex = await createExercise({ name, is_bodyweight: bodyweight, short_name: s || null });
+    onCreated(ex);
     onClose();
   };
 
@@ -77,6 +79,8 @@ export default function AddExerciseModal({
             </small>
           </div>
           
+          <label><input type="checkbox" checked={bodyweight}
+            onChange={event => setBodyweight(event.target.checked)} /> Bodyweight exercise</label>
           <div className="form-actions">
             <button type="button" className="ghost" onClick={onClose}>
               Cancel

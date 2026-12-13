@@ -1,35 +1,37 @@
 import useSessionState from '../hooks/useSessionState';
 
-function parseLocalizedDecimal(s: string): number | null {
-  if (s.trim() === '') return null;
-  const n = Number(s.replace(',', '.'));
-  return Number.isFinite(n) ? n : null;
-}
+import { validateSet } from '../utils/workout';
 
 const STORAGE_BASE_KEY = 'log:set-editor';
 
 export default function SetEditor({
   onAdd,
+  busy,
+  bodyweight,
   units,
 }: {
+  busy: boolean;
+  bodyweight: boolean;
   onAdd: (s: { weight: number; reps: number; rpe?: number|null; failed?: boolean; performed_at?: string }) => void;
   units: 'kg'|'lb';
 }) {
   const [weightInput, setWeightInput] = useSessionState<string>(`${STORAGE_BASE_KEY}:weight:${units}`, '');
   const [reps, setReps] = useSessionState<number>(`${STORAGE_BASE_KEY}:reps:${units}`, 5);
+  const [includeRpe, setIncludeRpe] = useSessionState<boolean>(`${STORAGE_BASE_KEY}:include-rpe`, true);
   const [rpe, setRpe] = useSessionState<number>(`${STORAGE_BASE_KEY}:rpe:${units}`, 5);
   const [failed, setFailed] = useSessionState<boolean>(`${STORAGE_BASE_KEY}:failed`, false);
 
   const submit = () => {
-    const parsed = parseLocalizedDecimal(weightInput);
-    if (parsed === null) { alert('Please enter a valid weight'); return; }
+    const effort = includeRpe ? rpe : null;
+    const result = validateSet(weightInput, reps, effort, bodyweight);
+    if (result.error) return alert(result.error);
     // Use current time for new sets
     const performedISO = new Date().toISOString();
 
     onAdd({
-      weight: parsed,
+      weight: result.weight,
       reps,
-      rpe: rpe, // Always include RPE (defaults to 5)
+      rpe: effort,
       failed,
       performed_at: performedISO,
     });
@@ -39,7 +41,7 @@ export default function SetEditor({
     <div className="set-editor">
       <div className="form-row">
         <div className="form-field weight-field">
-          <label>Weight ({units})</label>
+          <label>{bodyweight ? "Added weight" : "Weight"} ({units})</label>
           <input
             type="text"
             inputMode="decimal"
@@ -52,14 +54,14 @@ export default function SetEditor({
 
         <div className="form-field reps-field">
           <label>Reps</label>
-          <input type="number" step={1} value={reps} onChange={e => setReps(parseInt(e.target.value || '0', 10))} />
+          <input type="number" step={1} value={Number.isFinite(reps) ? reps : ''} onChange={e => setReps(e.target.valueAsNumber)} />
         </div>
       </div>
 
       <div className="form-row">
         <div className="form-field rpe-field">
-          <label>RPE (1–10)</label>
-          <div className="rpe-container">
+          <label><input type="checkbox" checked={includeRpe} onChange={e => setIncludeRpe(e.target.checked)} /> Log RPE (1–10)</label>
+          {includeRpe && <div className="rpe-container">
             <input
               className="rpe-slider"
               type="range"
@@ -70,7 +72,7 @@ export default function SetEditor({
               onChange={(e) => setRpe(parseInt(e.target.value))}
             />
             <span className="rpe-value">{rpe}</span>
-          </div>
+          </div>}
         </div>
 
         <div className="form-field failed-field">
@@ -80,7 +82,7 @@ export default function SetEditor({
       </div>
 
       <div className="form-actions">
-        <button className="primary" onClick={submit}>Add set</button>
+        <button className="primary" disabled={busy} onClick={submit}>Add set</button>
       </div>
     </div>
   );

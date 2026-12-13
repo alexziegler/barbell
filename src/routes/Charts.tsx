@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { getExercises, getPRs } from '../lib/api';
-import { estimate1RM } from '../utils/oneRM';
+import { localDay } from '../utils/workout';
+import { dailyMetrics, estimate1RM } from '../utils/oneRM';
 import { formatNumber } from '../utils/format';
 import {
   LineChart,
@@ -16,14 +17,15 @@ import {
 } from 'recharts';
 
 type Exercise = { id: string; name: string };
-type Timeframe = 'all' | '6m' | '3m' | '1m';
+type Timeframe = '1y' | 'all' | '6m' | '3m' | '1m';
 
 type Point = {
   dateISO: string;          // full ISO for sorting
   dateLabel: string;        // DD/MM/YYYY for ticks
   heaviest: number | null;  // heaviest successful single-set weight
-  oneRM: number | null;     // estimated 1RM (Epley)
-  volume: number;           // sum(weight * reps) successful sets
+  oneRM: number | null;     // estimated 1RM (Brzycki)
+  mostReps: number | null;
+  volume: number | null;    // sum(weight * reps) successful sets
   trend?: number;           // trend line value based on previous 4 weeks
 };
 
@@ -41,10 +43,27 @@ function formatDDMMYYYY(iso: string | number | Date) {
 function startDateFor(tf: Timeframe): Date | null {
   const d = new Date();
   if (tf === 'all') return null;
-  if (tf === '6m') { d.setMonth(d.getMonth() - 6); return d; }
-  if (tf === '3m') { d.setMonth(d.getMonth() - 3); return d; }
-  if (tf === '1m') { d.setMonth(d.getMonth() - 1); return d; }
-  return null;
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + 1 - ({ '1m': 30, '3m': 90, '6m': 180, '1y': 365 })[tf]);
+  return d;
+}
+
+// Keep days complete even when the API caps a response below the history size.
+async function chartSets(start: Date | null, exerciseId?: string) {
+  const rows = [];
+  const size = 500;
+  while (true) {
+    let query = supabase.from('sets')
+      .select('id, exercise_id, weight, reps, rpe, failed, notes, performed_at, exercise:exercises(name, short_name)')
+      .eq('failed', false)
+      .order('performed_at').order('id');
+    if (exerciseId) query = query.eq('exercise_id', exerciseId);
+    if (start) query = query.gte('performed_at', start.toISOString());
+    const { data, error } = await query.range(rows.length, rows.length + size - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < size) return rows;
+  }
 }
 
 function useCompact() {
@@ -86,7 +105,7 @@ function calculateTrendLine(data: Point[]): Point[] {
       const daysToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
       const monday = new Date(pointDate);
       monday.setDate(monday.getDate() - daysToMonday);
-      const weekKey = monday.toISOString().split('T')[0];
+      const weekKey = localDay(monday);
       
       if (p.heaviest !== null) {
         const existing = weeklyData.get(weekKey) || [];
@@ -135,6 +154,8 @@ export default function Charts() {
   const [timeframe, setTimeframe] = useState<Timeframe>('6m');
 
   const [data, setData] = useState<Point[]>([]);
+  const [chartError, setChartError] = useState(false);
+  const [rpeError, setRpeError] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Daily RPE score data (all exercises aggregated)
@@ -153,6 +174,7 @@ export default function Charts() {
   // visibility toggles
   const [showHeaviest, setShowHeaviest] = useState(true); // blue
   const [showOneRM, setShowOneRM] = useState(false);      // red (disabled by default)
+  const [showReps, setShowReps] = useState(false);
   const [showVolume, setShowVolume] = useState(false);    // green (off by default)
   const [showTrend, setShowTrend] = useState(true);       // purple (trend line)
 
@@ -166,73 +188,37 @@ export default function Charts() {
   useEffect(() => {
     if (!exerciseId) { setData([]); return; }
 
+    let active = true;
     const fetchData = async () => {
+      setChartError(false);
       setLoading(true);
       try {
-        const { data: rows, error } = await supabase
-          .from('sets')
-          .select('id, weight, reps, failed, performed_at, created_at')
-          .eq('exercise_id', exerciseId)
-          .order('created_at', { ascending: true }); // no server-side date filter
-        if (error) throw error;
+        const rows = await chartSets(startDateFor(timeframe), exerciseId);
 
-        const start = startDateFor(timeframe); // Date | null
-
-        // Group by performed day and compute metrics
-        const byDay = new Map<string, { heaviest: number; oneRM: number; volume: number }>();
-
-        for (const r of (rows ?? []) as any[]) {
-          if (r.failed) continue;
-
-          const performedISO = r.performed_at ?? r.created_at; // actual training date from set
-          const performed = new Date(performedISO);
-
-          // Client-side timeframe filter based on performed date
-          if (start && performed < start) continue;
-
-          const key = `${performed.getFullYear()}-${String(performed.getMonth() + 1).padStart(2, '0')}-${String(performed.getDate()).padStart(2, '0')}`;
-
-          const oneRmEstimate = estimate1RM(Number(r.weight), Number(r.reps));
-          const volume = Number(r.weight) * Number(r.reps);
-
-          const cur = byDay.get(key) ?? { heaviest: 0, oneRM: 0, volume: 0 };
-          byDay.set(key, {
-            heaviest: Math.max(cur.heaviest, Number(r.weight)),
-            oneRM: Math.max(cur.oneRM, oneRmEstimate),
-            volume: cur.volume + volume,
-          });
-        }
-
-        const points = Array.from(byDay.entries())
-          .map(([key, v]) => {
-            const [y, m, d] = key.split('-').map(Number);
-            const dt = new Date(y, m - 1, d);
-            return {
-              dateISO: dt.toISOString(),
-              dateLabel: dt.toLocaleDateString('en-GB'),
-              heaviest: v.heaviest || null,
-              oneRM: v.oneRM || null,
-              volume: v.volume,
-            };
-          })
-          .sort((a, b) => new Date(a.dateISO).getTime() - new Date(b.dateISO).getTime());
+        const points = dailyMetrics(rows, localDay).map(({ day, ...metrics }) => {
+          const date = new Date(day + 'T00:00:00');
+          return { ...metrics, dateISO: date.toISOString(), dateLabel: date.toLocaleDateString('en-GB') };
+        });
 
         // Calculate trend line
         const pointsWithTrend = calculateTrendLine(points);
-        setData(pointsWithTrend);
+        if (active) setData(pointsWithTrend);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
-    fetchData();
+    fetchData().catch(() => { if (active) setChartError(true); });
+    return () => { active = false; };
   }, [exerciseId, timeframe]);
 
   const exName = useMemo(() => exercises.find(e => e.id === exerciseId)?.name ?? '—', [exercises, exerciseId]);
 
   // Compute daily RPE score across all exercises, respecting timeframe
   useEffect(() => {
+    let active = true;
     const run = async () => {
+      setRpeError(false);
       setRpeLoading(true);
       try {
         // Map exerciseId -> best 1RM PR for normalization
@@ -242,31 +228,23 @@ export default function Charts() {
           if (pr.oneRMPR?.value) oneRMByExercise.set(pr.exerciseId, Number(pr.oneRMPR.value));
         }
 
-        const { data: rows, error } = await supabase
-          .from('sets')
-          .select('exercise_id, weight, reps, rpe, failed, performed_at, created_at, exercise:exercises(name, short_name)')
-          .order('created_at', { ascending: true });
-        if (error) throw error;
+        const rows = await chartSets(startDateFor(timeframe));
 
-        const start = startDateFor(timeframe); // Date | null
         const byDay = new Map<string, number>(); // YYYY-MM-DD -> score
         const labelsByDay = new Map<string, Set<string>>(); // YYYY-MM-DD -> set of labels
 
-        for (const r of (rows ?? []) as any[]) {
-          if (r.failed) continue;
-          const performedISO = r.performed_at ?? r.created_at;
-          const performed = new Date(performedISO);
-          if (start && performed < start) continue;
-
-          const key = `${performed.getFullYear()}-${String(performed.getMonth() + 1).padStart(2, '0')}-${String(performed.getDate()).padStart(2, '0')}`;
-
+        for (const r of rows) {
+          if (r.notes === 'Warm-up' || r.rpe == null) continue;
+          const key = localDay(new Date(r.performed_at));
           const reps = Number(r.reps) || 0;
           const weight = Number(r.weight) || 0;
-          const rpe = r.rpe == null ? 5 : Number(r.rpe); // default to 5 if missing
+          const rpe = Number(r.rpe);
 
           // Normalize by exercise-specific best 1RM if available
           const pr1rm = oneRMByExercise.get(r.exercise_id);
-          const relative = pr1rm && pr1rm > 0 ? weight / pr1rm : 1 / (1 + reps / 30); // fallback to set's own intensity proxy
+          const reference = pr1rm ?? estimate1RM(weight, reps);
+          if (!reference) continue;
+          const relative = weight / reference;
 
           // RPE factor (0..1), emphasize harder sets while not zeroing moderate work
           const rpeFactor = Math.max(0, Math.min(1, rpe / 10));
@@ -275,7 +253,8 @@ export default function Charts() {
           byDay.set(key, (byDay.get(key) || 0) + setScore);
 
           // collect exercise label for the badges
-          const label = r.exercise?.short_name ?? r.exercise?.name ?? '—';
+          const exercise = r.exercise as unknown as { name: string; short_name: string | null } | null;
+          const label = exercise?.short_name ?? exercise?.name ?? '—';
           const setForDay = labelsByDay.get(key) ?? new Set<string>();
           setForDay.add(label);
           labelsByDay.set(key, setForDay);
@@ -295,12 +274,13 @@ export default function Charts() {
           })
           .sort((a, b) => new Date(a.dateISO).getTime() - new Date(b.dateISO).getTime());
 
-        setRpeData(points);
+        if (active) setRpeData(points);
       } finally {
-        setRpeLoading(false);
+        if (active) setRpeLoading(false);
       }
     };
-    run();
+    run().catch(() => { if (active) setRpeError(true); });
+    return () => { active = false; };
   }, [timeframe]);
 
   const rpeXTicks = useMemo(() => {
@@ -328,6 +308,7 @@ export default function Charts() {
             <label>Timeframe</label>
             <select value={timeframe} onChange={(e) => setTimeframe(e.target.value as any)}>
               <option value="all">All time</option>
+              <option value="1y">Last year</option>
               <option value="6m">Last 6 months</option>
               <option value="3m">Last 3 months</option>
               <option value="1m">Last month</option>
@@ -352,6 +333,8 @@ export default function Charts() {
                 onClick={() => setShowVolume(v => !v)}
                 type="button"
               >Volume</button>
+              <button type="button" className={`btn-toggle ${showReps ? 'is-active' : ''}`}
+                onClick={() => setShowReps(v => !v)}>Most reps</button>
               <button
                 className={`btn-toggle ${showTrend ? 'is-active' : ''}`}
                 onClick={() => setShowTrend(v => !v)}
@@ -367,6 +350,8 @@ export default function Charts() {
         <h3 className="chart-title">{exName}</h3>
         {loading ? (
           <p>Loading…</p>
+        ) : chartError ? (
+          <p role="alert">Could not load this exercise. Reload to try again.</p>
         ) : data.length === 0 ? (
           <p>No data for this selection.</p>
         ) : (
@@ -391,6 +376,9 @@ export default function Charts() {
                 allowDecimals={false}
                 hide={true}
               />
+              <YAxis yAxisId="reps" hide allowDecimals={false} />
+              <Line dataKey="mostReps" name="Most reps" yAxisId="reps" stroke="#d97706"
+                strokeWidth={2} hide={!showReps} isAnimationActive={false} />
               <Tooltip formatter={(v:any, name) => [formatNumber(Number(v)), name]} />
               <Legend />
               <Line 
@@ -448,6 +436,8 @@ export default function Charts() {
         <h3 className="chart-title">Daily RPE Score</h3>
         {rpeLoading ? (
           <p>Loading…</p>
+        ) : rpeError ? (
+          <p role="alert">Could not load RPE scores. Reload to try again.</p>
         ) : rpeData.length === 0 ? (
           <p>No data for this selection.</p>
         ) : (

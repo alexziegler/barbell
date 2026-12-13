@@ -2,6 +2,7 @@ export type Exercise = {
   id: string;
   user_id: string | null;
   name: string;
+  is_bodyweight: boolean;
   short_name?: string | null;
 };
 
@@ -14,5 +15,6 @@ export type SetEntry = {
   rpe: number | null;
   failed: boolean;
   created_at: string;
-  performed_at: string | null;
+  performed_at: string;
+  notes: string | null;
 };

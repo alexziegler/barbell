@@ -1,6 +1,7 @@
+import { useSetMutation } from '../hooks/useSetMutation';
 import { useEffect, useMemo, useState } from "react";
 import { Trophy, Medal, Dumbbell, Search, ChevronDown, ChevronUp, Edit3, XOctagon } from "lucide-react";
-import { getExercises, listRecentDays, listSetsByDay, updateSet, deleteSet, listExerciseBadgesForDays, getPRs, recomputePRs } from "../lib/api";
+import { getExercises, listRecentDays, listSetsByDay, updateSet, deleteSet, listExerciseBadgesForDays, getPRs } from "../lib/api";
 import { formatNumber } from "../utils/format";
 import EditSetModal from "../components/EditSetModal";
 import type { Exercise } from "../types";
@@ -43,25 +44,27 @@ export default function History() {
   // Editing
   const [editingSet, setEditingSet] = useState<{ day: DayKey; set: any } | null>(null);
 
-  // Load recent days + exercises + PRs
+  async function loadDays() {
+    const recent = await listRecentDays(60);
+    const badges = await listExerciseBadgesForDays(recent);
+    setDays(recent);
+    setBadgesByDay(badges);
+  }
+
   useEffect(() => {
-    (async () => {
-      const ds = await listRecentDays(60);
-      setDays(ds);
-      // fetch badges for all visible days
-      const map = await listExerciseBadgesForDays(ds);
-      setBadgesByDay(map);
-    })();
-    getExercises().then(setExercises);
-    getPRs().then(setPRs);
+    loadDays().catch(console.error);
+    getExercises().then(setExercises).catch(console.error);
+    getPRs().then(setPRs).catch(console.error);
   }, []);
 
-  // Computed: exercise map (id -> {name, short})
-  const exMap = useMemo(() => {
-    const m = new Map<string, { name: string; short?: string }>();
-    for (const e of exercises) m.set(e.id, { name: e.name, short: (e as any).short_name });
-    return m;
-  }, [exercises]);
+  const { busy, message, mutate } = useSetMutation(async () => {
+    setEditingSet(null);
+    // A date edit can move a set between two expanded days.
+    await Promise.all([loadDays(), ...Object.keys(expanded).map(async day => {
+      const sets = await listSetsByDay(day);
+      setExpanded(current => current[day] ? { ...current, [day]: sets } : current);
+    })]);
+  }, setPRs);
 
   // Fetch sets for a day on expand
   const toggleDay = async (day: DayKey) => {
@@ -71,7 +74,7 @@ export default function History() {
       return;
     }
     const sets = await listSetsByDay(day);
-    setExpanded((cur) => ({ ...cur, [day]: applyFilters(sets) }));
+    setExpanded((cur) => ({ ...cur, [day]: sets }));
   };
 
   // Filter logic applied per-day (client-side)
@@ -79,23 +82,6 @@ export default function History() {
     if (!sets?.length) return sets;
     if (!filterExerciseId) return sets;
     return sets.filter((s) => s.exercise_id === filterExerciseId);
-  };
-
-  // Helpers
-  const refreshDay = async (day: DayKey) => {
-    const sets = await listSetsByDay(day);
-    setExpanded((cur) => ({ ...cur, [day]: applyFilters(sets) }));
-    // update badges for this day from the fresh sets
-    const labelSet = new Set<string>();
-    const idSet = new Set<string>();
-    for (const s of sets) {
-      const ex = exMap.get(s.exercise_id);
-      labelSet.add(ex?.short ?? ex?.name ?? "—");
-      idSet.add(s.exercise_id);
-    }
-    const labels = Array.from(labelSet).sort();
-    const exerciseIds = Array.from(idSet).sort();
-    setBadgesByDay((cur) => ({ ...cur, [day]: { labels, exerciseIds } }));
   };
 
   const visibleDays = useMemo(() => {
@@ -110,21 +96,13 @@ export default function History() {
 
   const hasNoMatches = filterExerciseId !== "" && visibleDays.length === 0;
 
-  // Re-apply filters when filter state changes
-  useEffect(() => {
-    if (!Object.keys(expanded).length) return;
-    const next: Record<DayKey, any[]> = {};
-    for (const [day, sets] of Object.entries(expanded)) next[day] = applyFilters(sets);
-    setExpanded(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterExerciseId]);
-
-  // 1000 lb club progress (Bench, Deadlift, Back Squat based on 1RM PRs)
+  // 1000 lb club progress (Bench, Deadlift, Squat based on 1RM PRs)
   const thousandLb = useMemo(() => computeThousandLbProgress(prs), [prs]);
-  const thousandLbSurplusKg = Math.max(0, thousandLb.totalKg - THOUSAND_LB_TARGET_KG);
+  const thousandLbSurplusKg = Math.max(0, (thousandLb.totalKg ?? 0) - THOUSAND_LB_TARGET_KG);
 
   return (
     <div className="page-container">
+      {message && <p role="alert">{message}</p>}
       {/* Filter bar */}
       <div className="card">
         <div className="form-row items-end">
@@ -262,6 +240,7 @@ export default function History() {
             <div className="mb-base">
               {/* Progress bar */}
               {(() => {
+                if (thousandLb.totalKg === null) return <p>Log a qualifying squat, bench and deadlift to see your total.</p>;
                 const pct = thousandLb.percent;
                 return (
                   <div>
@@ -301,7 +280,7 @@ export default function History() {
               </div>
               <div className="pr-stat">
                 <div className="row justify-between items-center">
-                  <div className="font-semibold text-small">Back Squat 1RM</div>
+                  <div className="font-semibold text-small">Squat 1RM</div>
                   <div className="text-right font-bold text-large">{thousandLb.squatKg != null ? `${formatNumber(thousandLb.squatKg)} kg` : '—'}</div>
                 </div>
               </div>
@@ -321,15 +300,14 @@ export default function History() {
         </div>
       ) : (
         visibleDays.map((day, index) => {
-          const daySets = expanded[day];
+          const daySets = applyFilters(expanded[day]);
           const summary = badgesByDay[day];
           const badges = summary?.labels ?? [];
           
           const prevDay = visibleDays[index - 1];
           const showMonthHeader = index === 0 ||
             !prevDay ||
-            new Date(day).getMonth() !== new Date(prevDay).getMonth() ||
-            new Date(day).getFullYear() !== new Date(prevDay).getFullYear();
+            day.slice(0, 7) !== prevDay.slice(0, 7);
 
           return (
             <div key={day}>
@@ -337,7 +315,7 @@ export default function History() {
               {showMonthHeader && (
                 <div className="month-header">
                   <h3>
-                    {formatMonthYear(day)}
+                    {formatMonthYear(day + "T00:00:00")}
                   </h3>
                 </div>
               )}
@@ -346,7 +324,7 @@ export default function History() {
               <div className="card">
                 <div className="row justify-between items-center">
                   <div className="day-header">
-                    <strong>{formatDate(day)}</strong>
+                    <strong>{formatDate(day + "T00:00:00")}</strong>
                     {badges.length > 0 && (
                       <>
                         {" • "}
@@ -366,7 +344,7 @@ export default function History() {
                       day={day}
                       sets={daySets}
                       exercises={exercises}
-                      onEdit={(s) => setEditingSet({ day, set: s })}
+                      onEdit={(s) => !busy && setEditingSet({ day, set: s })}
                     />
                   </div>
                 )}
@@ -383,25 +361,16 @@ export default function History() {
 
       {/* Edit Set Modal for History */}
       <EditSetModal
+        busy={busy}
         open={!!editingSet}
         set={editingSet?.set ?? null}
         exercises={exercises}
         onClose={() => setEditingSet(null)}
-        onSave={async (patch) => {
-          if (!editingSet) return;
-          await updateSet(editingSet.set.id, patch);
-          await recomputePRs();
-          getPRs().then(setPRs);
-          await refreshDay(editingSet.day);
-          setEditingSet(null);
+        onSave={(patch) => {
+          if (editingSet) mutate(async () => { await updateSet(editingSet.set.id, patch); });
         }}
-        onDelete={editingSet ? (async () => {
-          if (!confirm("Delete this set?")) return;
-          await deleteSet(editingSet.set.id);
-          await recomputePRs();
-          getPRs().then(setPRs);
-          await refreshDay(editingSet.day);
-          setEditingSet(null);
+        onDelete={editingSet ? (() => {
+          if (confirm('Delete this set?')) mutate(() => deleteSet(editingSet.set.id));
         }) : undefined}
       />
     </div>
@@ -446,7 +415,7 @@ function GroupedSets({
               {group.map((s) => (
                 <div key={s.id} className="set-row">
                   <div className="set-info">
-                    <span className="set-weight">{formatNumber(Number(s.weight))}</span>
+                    <span className="set-weight">{Number(s.weight) === 0 ? "Bodyweight" : formatNumber(Number(s.weight))}</span>
                     <span className="set-separator">×</span>
                     <span className="set-reps">{s.reps}</span>
                     {s.rpe && (
@@ -456,6 +425,7 @@ function GroupedSets({
                         <span className="set-separator">)</span>
                       </>
                     )}
+                    {s.notes === 'Warm-up' && <span>Warm-up</span>}
                     {s.failed && (
                       <span className="set-failed text-danger">
                         <XOctagon size={14} />

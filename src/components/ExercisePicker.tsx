@@ -4,8 +4,8 @@ import { getExercises } from '../lib/api';
 import AddExerciseModal from './AddExerciseModal';
 
 export default function ExercisePicker({
-  value, onChange,
-}: { value: string | null; onChange: (id: string) => void }) {
+  value, onChange, onCreated,
+}: { value: string | null; onChange: (id: string) => void; onCreated?: (ex: Exercise) => void }) {
   const [exs, setExs] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -37,7 +37,8 @@ export default function ExercisePicker({
         open={open}
         onClose={() => setOpen(false)}
         onCreated={(ex) => {
-          setExs(prev => [...prev, ex as any].sort((a,b)=>a.name.localeCompare(b.name)));
+          setExs(prev => [...prev, ex].sort((a,b)=>a.name.localeCompare(b.name)));
+          onCreated?.(ex);
           onChange(ex.id);
         }}
       />

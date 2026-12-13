@@ -1,20 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { Exercise } from '../types';
 
-function parseLocalizedDecimal(s: string): number | null {
-  if (s.trim() === '') return null;
-  const n = Number(s.replace(',', '.'));
-  return Number.isFinite(n) ? n : null;
-}
+import { editedTimestamp, localMinute, validateSet } from '../utils/workout';
 
 export default function EditSetModal({
   open,
+  busy,
   set,
   exercises,
   onClose,
   onSave,
   onDelete,
 }: {
+  busy: boolean;
   open: boolean;
   set: any | null;
   exercises: Exercise[];
@@ -37,23 +35,26 @@ export default function EditSetModal({
     setFailed(!!set.failed);
     setWeightStr(String(set.weight).replace('.', ','));
     const base = set.performed_at || set.created_at || new Date().toISOString();
-    setPerformedAt(new Date(base).toISOString().slice(0, 16));
+    setPerformedAt(localMinute(new Date(base)));
   }, [open, set]);
 
   if (!open || !set) return null;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={busy ? undefined : onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>✏️ Edit Set</h3>
-        <form className="form-grid" onSubmit={(e) => { e.preventDefault(); onSave({
-          exercise_id: exerciseId,
-          weight: parseLocalizedDecimal(weightStr) || 0,
-          reps,
-          rpe: rpe === '' ? null : (rpe as number),
-          failed,
-          performed_at: new Date(performedAt).toISOString(),
-        }); }}>
+        <form className="form-grid" onSubmit={(event) => {
+          event.preventDefault();
+          const effort = rpe === '' ? null : rpe;
+          const allowZero = (set.exercise_id === exerciseId && Number(set.weight) === 0)
+            || exercises.some(ex => ex.id === exerciseId && ex.is_bodyweight);
+          const result = validateSet(weightStr, reps, effort, allowZero);
+          if (result.error) return alert(result.error);
+          const timestamp = editedTimestamp(performedAt, set.performed_at ?? set.created_at);
+          if (!timestamp) return alert('Choose a valid local date and time.');
+          onSave({ exercise_id: exerciseId, weight: result.weight, reps, rpe: effort, failed, performed_at: timestamp });
+        }}>
           <div className="form-field">
             <label>Exercise</label>
             <select value={exerciseId} onChange={(e) => setExerciseId(e.target.value)}>
@@ -70,7 +71,7 @@ export default function EditSetModal({
 
           <div className="form-field">
             <label>Reps</label>
-            <input className="input-compact" type="number" value={reps} onChange={(e) => setReps(parseInt(e.target.value || '0', 10))} />
+            <input className="input-compact" type="number" value={Number.isFinite(reps) ? reps : ''} onChange={(e) => setReps(e.target.valueAsNumber)} />
           </div>
 
           <div className="form-field">
@@ -85,15 +86,15 @@ export default function EditSetModal({
 
           <div className="form-field">
             <label>Date & Time</label>
-            <input type="datetime-local" value={performedAt} onChange={(e) => setPerformedAt(e.target.value)} />
+            <input required type="datetime-local" value={performedAt} onChange={(e) => setPerformedAt(e.target.value)} />
           </div>
 
           <div className="form-actions">
             {onDelete && (
-              <button type="button" onClick={onDelete}>Delete</button>
+              <button disabled={busy} type="button" onClick={onDelete}>Delete</button>
             )}
-            <button type="button" className="ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" className="primary">Save</button>
+            <button disabled={busy} type="button" className="ghost" onClick={onClose}>Cancel</button>
+            <button disabled={busy} type="submit" className="primary">Save</button>
           </div>
         </form>
       </div>

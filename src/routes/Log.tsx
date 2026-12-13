@@ -1,9 +1,11 @@
+import { localDay } from '../utils/workout';
+import { useSetMutation } from '../hooks/useSetMutation';
 import { useEffect, useState, useMemo } from 'react';
 import { NotebookPen, BarChart2, Dumbbell, Edit3, Trash2 } from 'lucide-react';
 import ExercisePicker from '../components/ExercisePicker';
 import SetEditor from '../components/SetEditor';
 import EditSetModal from '../components/EditSetModal';
-import { addSetBare, listSetsByDay, updateSet, deleteSet, getExercises, upsertPRForSet, recomputePRs, getPRs } from '../lib/api';
+import { addSetBare, listSetsByDay, updateSet, deleteSet, getExercises, getPRs } from '../lib/api';
 import { formatNumber } from '../utils/format';
 import type { Exercise } from '../types';
 import useSessionState from '../hooks/useSessionState';
@@ -18,6 +20,7 @@ interface SetData {
   reps: number;
   rpe: number | null;
   failed: boolean;
+  notes: string | null;
   created_at: string;
   exercise?: Exercise;
 }
@@ -43,10 +46,6 @@ const METRIC_LABEL: Record<PRMetric, string> = {
 };
 
 // Helper functions
-const getTodayDate = (): string => {
-  return new Date().toISOString().split('T')[0]; // YYYY-MM-DD
-};
-
 const groupSetsByExercise = (sets: SetData[]): GroupedExercise[] => {
   const grouped = sets.reduce((acc, set) => {
     const exerciseId = set.exercise_id;
@@ -93,22 +92,25 @@ export default function Log() {
     });
   }, []);
 
-  useEffect(() => { 
-    const today = getTodayDate();
-    listSetsByDay(today).then(setSets).catch(err => {
-      console.error('Failed to load sets:', err);
-      setError('Failed to load today\'s sets');
-    }); 
-  }, []);
-
-  // Refresh sets data
-  const refreshSets = () => {
-    const today = getTodayDate();
-    listSetsByDay(today).then(setSets).catch(err => {
-      console.error('Failed to refresh sets:', err);
-      setError('Failed to refresh sets');
-    });
+  const refreshSets = async () => {
+    setSets(await listSetsByDay(localDay()));
   };
+  const { busy, message, mutate } = useSetMutation(async () => {
+    setEditingSetId(null);
+    await refreshSets();
+  }, setPRs);
+
+  useEffect(() => {
+    let timer: number;
+    function loadToday() {
+      refreshSets().catch(() => setError("Failed to load today's sets"));
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(loadToday, Math.max(0, midnight.getTime() - Date.now()));
+    }
+    loadToday();
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const onAddSet = async (s: { weight: number; reps: number; rpe?: number|null; failed?: boolean; performed_at?: string }) => {
     if (!exerciseId) { 
@@ -117,112 +119,46 @@ export default function Log() {
     }
     
     setError(null);
-    try {
-      const prevPR = prs.find(pr => pr.exerciseId === exerciseId) ?? null;
-      const prevClub = computeThousandLbProgress(prs);
+    const prevPR = prs.find(pr => pr.exerciseId === exerciseId) ?? null;
+    const prevClub = computeThousandLbProgress(prs);
+    const result = await mutate(async () => {
+      const inserted = await addSetBare({ ...s, exercise_id: exerciseId });
+      return inserted.id;
+    });
+    if (!result) return;
+    const { records: latestPRs, flags: prResponse } = result;
+    const nextPR = latestPRs.find(pr => pr.exerciseId === exerciseId) ?? null;
+    const metricsHit = new Set<PRMetric>();
 
-      const inserted = await addSetBare({
-        exercise_id: exerciseId,
-        weight: s.weight,
-        reps: s.reps,
-        rpe: s.rpe ?? null,
-        failed: s.failed ?? false,
-        performed_at: s.performed_at ?? undefined,
-      });
+    if (prResponse?.new_weight) metricsHit.add('weight');
+    if (prResponse?.new_1rm) metricsHit.add('1rm');
+    if (prResponse?.new_volume) metricsHit.add('volume');
 
-      let prResponse: Awaited<ReturnType<typeof upsertPRForSet>> | null = null;
-      try {
-        prResponse = await upsertPRForSet(inserted.id);
-      } catch (prError) {
-        console.error('Failed to check PRs:', prError);
-      }
+    detectImprovedMetrics(prevPR, nextPR).forEach(metric => metricsHit.add(metric));
 
-      try {
-        await recomputePRs();
-      } catch (recomputeError) {
-        console.error('Failed to recompute PRs after insert:', recomputeError);
-      }
+    if (metricsHit.size) {
+      const exName = selectedExercise?.name ?? 'Exercise';
+      const labels = METRIC_ORDER.filter(metric => metricsHit.has(metric)).map(metric => METRIC_LABEL[metric]);
+      alert(`🎉 New PR (${labels.join(' & ')}): ${exName}`);
+    }
 
-      let latestPRs = prs;
-      try {
-        latestPRs = await getPRs();
-        setPRs(latestPRs);
-      } catch (refreshError) {
-        console.error('Failed to refresh PRs after insert:', refreshError);
-      }
-
-      const nextPR = latestPRs.find(pr => pr.exerciseId === exerciseId) ?? null;
-      const metricsHit = new Set<PRMetric>();
-
-      if (prResponse?.new_weight) metricsHit.add('weight');
-      if (prResponse?.new_1rm) metricsHit.add('1rm');
-      if (prResponse?.new_volume) metricsHit.add('volume');
-
-      detectImprovedMetrics(prevPR, nextPR).forEach(metric => metricsHit.add(metric));
-
-      if (metricsHit.size) {
-        const exName = selectedExercise?.name ?? 'Exercise';
-        const labels = METRIC_ORDER.filter(metric => metricsHit.has(metric)).map(metric => METRIC_LABEL[metric]);
-        alert(`🎉 New PR (${labels.join(' & ')}): ${exName}`);
-      }
-
-      const nextClub = computeThousandLbProgress(latestPRs);
-      const reachedClub = (!prevClub.reachedTarget && nextClub.reachedTarget) || !!prResponse?.club_reached_1000;
-      if (reachedClub) {
-        alert('💯 Congrats! You just reached the 1000 lb club!');
-      }
-
-      refreshSets();
-    } catch (err) {
-      console.error('Failed to add set:', err);
-      setError('Failed to add set. Please try again.');
+    const nextClub = computeThousandLbProgress(latestPRs);
+    const reachedClub = (!prevClub.reachedTarget && nextClub.reachedTarget) || !!prResponse?.club_reached_1000;
+    if (reachedClub) {
+      alert('💯 Congrats! You just reached the 1000 lb club!');
     }
   };
 
-  const onSaveSet = async (id: string, patch: SetPatch) => {
-    setError(null);
-    try {
-      await updateSet(id, patch);
-      // Ensure PRs reflect the edited set
-      await recomputePRs();
-      try {
-        const latestPRs = await getPRs();
-        setPRs(latestPRs);
-      } catch (refreshError) {
-        console.error('Failed to refresh PRs after update:', refreshError);
-      }
-      refreshSets();
-      setEditingSetId(null);
-    } catch (err) {
-      console.error('Failed to update set:', err);
-      setError('Failed to update set. Please try again.');
-    }
-  };
+  const onSaveSet = (id: string, patch: SetPatch) =>
+    mutate(async () => { await updateSet(id, patch); });
 
-  const onDelete = async (id: string) => {
-    if (!confirm('Delete this set?')) return;
-    
-    setError(null);
-    try {
-      await deleteSet(id);
-      // Deletions can change PRs
-      await recomputePRs();
-      try {
-        const latestPRs = await getPRs();
-        setPRs(latestPRs);
-      } catch (refreshError) {
-        console.error('Failed to refresh PRs after delete:', refreshError);
-      }
-      refreshSets();
-    } catch (err) {
-      console.error('Failed to delete set:', err);
-      setError('Failed to delete set. Please try again.');
-    }
+  const onDelete = (id: string) => {
+    if (confirm('Delete this set?')) return mutate(() => deleteSet(id));
   };
 
   return (
     <div className="page-container">
-      {/* Error Display */}
+      {message && <p role="alert">{message}</p>}
       {error && (
         <div className="error-message">
           {error}
@@ -245,12 +181,12 @@ export default function Log() {
         
         {/* Exercise Selection */}
         <div className="mb-lg mt-lg">
-          <ExercisePicker value={exerciseId} onChange={setExerciseId} />
+          <ExercisePicker value={exerciseId} onChange={setExerciseId} onCreated={ex => setExercises(list => [...list, ex])} />
         </div>
 
         {/* Set Editor */}
         {exerciseId && (
-          <SetEditor onAdd={onAddSet} units={'kg'} />
+          <SetEditor bodyweight={!!selectedExercise?.is_bodyweight} busy={busy} onAdd={onAddSet} units={'kg'} />
         )}
         
         {!exerciseId && (
@@ -290,7 +226,7 @@ export default function Log() {
                   {exerciseSets.map((s: SetData) => (
                       <div key={s.id} className="set-row">
                         <div className="set-info">
-                          <span className="set-weight">{formatNumber(Number(s.weight))}</span>
+                          <span className="set-weight">{Number(s.weight) === 0 ? "Bodyweight" : formatNumber(Number(s.weight))}</span>
                           <span className="set-separator">×</span>
                           <span className="set-reps">{s.reps}</span>
                           {s.rpe && (
@@ -300,18 +236,21 @@ export default function Log() {
                               <span className="set-separator">)</span>
                             </>
                           )}
+                          {s.notes === 'Warm-up' && <span>Warm-up</span>}
                           {s.failed && <span className="set-failed">❌</span>}
                         </div>
                         <div className="set-actions">
                           <button 
-                            className="ghost btn-icon" 
+                            disabled={busy}
+                            className="ghost btn-icon"
                             onClick={() => setEditingSetId(s.id)}
                             aria-label={`Edit set: ${formatNumber(Number(s.weight))} kg × ${s.reps} reps`}
                           >
                             <Edit3 size={16} />
                           </button>
                           <button 
-                            className="ghost btn-icon" 
+                            disabled={busy}
+                            className="ghost btn-icon"
                             onClick={() => onDelete(s.id)}
                             aria-label={`Delete set: ${formatNumber(Number(s.weight))} kg × ${s.reps} reps`}
                           >
@@ -334,6 +273,7 @@ export default function Log() {
       </div>
     {/* Edit Set Modal */}
     <EditSetModal
+      busy={busy}
       open={!!editingSet}
       set={editingSet}
       exercises={exercises}
@@ -342,7 +282,6 @@ export default function Log() {
       onSave={(patch) => {
         if (!editingSet) return;
         onSaveSet(editingSet.id, patch);
-        setEditingSetId(null);
       }}
     />
     </div>
